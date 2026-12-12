@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "appraisal": {
+      "properties": {
+        "controllable": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "hurt": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "novelty": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "pleasant": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "threat": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "value_conflict": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "delay_seconds": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "intent": {
+      "description": "Apa yang ingin dia sampaikan/lakukan",
+      "type": "string"
+    },
+    "literal": {
+      "description": "Apa yang secara harfiah diterima (teks/transkrip/deskripsi foto)",
+      "type": "string"
+    },
+    "modality": {
+      "enum": [
+        "text",
+        "voice",
+        "photo",
+        "sticker",
+        "mixed"
+      ],
+      "type": "string"
+    },
+    "my_emotion_shift": {
+      "additionalProperties": {
+        "maximum": 1,
+        "minimum": -1,
+        "type": "number"
+      },
+      "type": "object"
+    },
+    "needs_deeper_thought": {
+      "type": "boolean"
+    },
+    "reply_timing": {
+      "enum": [
+        "now",
+        "delay",
+        "ask_first",
+        "stay_silent"
+      ],
+      "type": "string"
+    },
+    "stance": {
+      "description": "Sikapnya: lembut, tegas, bercanda, menjaga jarak, dll",
+      "type": "string"
+    },
+    "tool_results_summary": {
+      "type": "string"
+    },
+    "tools_used": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "triggered_memories": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "understood": {
+      "description": "Makna yang ditangkap, termasuk maksud tersembunyi",
+      "type": "string"
+    },
+    "user_emotion": {
+      "additionalProperties": {
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "type": "object"
+    },
+    "initiative": {
+      "type": "object",
+      "description": "Kemauannya sendiri di balasan ini (inisiatif percakapan aktif)",
+      "properties": {
+        "type": {
+          "enum": [
+            "none",
+            "follow_up_question",
+            "share_opinion",
+            "recall_memory",
+            "propose",
+            "playful",
+            "change_topic",
+            "use_tool",
+            "schedule",
+            "set_boundary",
+            "close_topic"
+          ],
+          "type": "string"
+        },
+        "strength": {
+          "minimum": 0,
+          "maximum": 1,
+          "type": "number"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "strength"
+      ]
+    }
+  },
+  "required": [
+    "understood",
+    "appraisal",
+    "my_emotion_shift",
+    "intent",
+    "stance",
+    "reply_timing"
+  ],
+  "title": "Layer 1 — Perception output",
+  "type": "object"
+}
