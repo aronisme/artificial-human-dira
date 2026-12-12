@@ -62,13 +62,59 @@ export function defaultState(now = Date.now()) {
 
 const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
 
+// Mood diturunkan dari emosi aktif, bukan keadaan bebas yang meluruh sendiri.
+const MOOD_WEIGHTS = { joy:1, relief:0.8, affection:0.7, pride:0.6,
+  sadness:-1, anger:-0.9, fear:-0.8, disappointment:-0.8, anxiety:-0.7,
+  shame:-0.7, jealousy:-0.6, boredom:-0.3 };
+export function deriveMood(emotions = {}) {
+  let num = 0, den = 0.5; // penyebut dasar: emosi kecil tidak meledakkan mood
+  for (const [k, w] of Object.entries(MOOD_WEIGHTS)) {
+    const v = clamp01(emotions[k]);
+    num += w * v; den += Math.abs(w) * v;
+  }
+  return Math.max(-1, Math.min(1, num / den));
+}
+
+// Hash kecil stabil untuk kunci idempotensi episode/konsolidasi.
+export function stableHash(text) {
+  let h = 0x811c9dc5;
+  const str = String(text || "");
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+}
+export const jobIdFor = (eventText, reply = "", at = Date.now()) =>
+  `${at}-${stableHash(`${eventText}\n${reply}`)}`;
+
+// Jadwal berulang berikutnya dihitung dari sekarang, bukan due lama,
+// supaya alarm yang terlambat tidak memicu jatuh tempo beruntun.
+export function nextRecurrenceDue(schedule, now = Date.now()) {
+  if (schedule?.recurrence === "daily") return now + 86400000;
+  if (schedule?.recurrence === "weekly") return now + 7 * 86400000;
+  return null;
+}
+
+// Lama tunda balasan: 2-10 menit menurut energi; jam tenang ditunda
+// sampai pagi (07.05 Jakarta) agar tidak membalas di tengah malam.
+export function computeDelayMinutes(state, now = Date.now()) {
+  if (isQuietHour(now)) {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta",
+      hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(now));
+    const h = Number(parts.find(x => x.type === "hour")?.value || 0);
+    const m = Number(parts.find(x => x.type === "minute")?.value || 0);
+    const untilMorning = h >= 23 ? (24 - h + 7) * 60 - m + 5 : (7 - h) * 60 - m + 5;
+    return Math.max(10, untilMorning);
+  }
+  const energy = state?.energy ?? 0.7;
+  return energy < 0.35 ? 10 : energy < 0.6 ? 6 : 3;
+}
+
 export function decayEmotions(state, now = Date.now()) {
   const hours = Math.max(0, (now - (state.updated_at ?? now)) / 3600000);
   if (hours > 0) {
     for (const e of EMOTIONS) {
       state.emotions[e] = clamp01((state.emotions[e] || 0) * Math.pow(0.5, hours / HALF_LIFE_HOURS[e]));
     }
-    state.mood = Math.max(-1, Math.min(1, (state.mood || 0) * Math.pow(0.5, hours / 48)));
+    state.mood = deriveMood(state.emotions);
     state.social_need = clamp01((state.social_need || 0) + hours * 0.02);
     state.energy = clamp01((state.energy ?? 0.7) + hours * 0.01);
     const b = state.body || (state.body = defaultState(now).body);
@@ -79,7 +125,15 @@ export function decayEmotions(state, now = Date.now()) {
     b.pain = clamp01((b.pain ?? 0.1) * Math.pow(0.5, hours / 12));
     b.comfort = clamp01((b.comfort ?? 0.7) - hours * 0.02);
     b.desire = clamp01((b.desire ?? 0.2) * Math.pow(0.5, hours / 24));
+    // Koherensi sirkadian ringan: malam larut kantuk naik lebih cepat,
+    // pagi kantuk turun, sekitar jam makan lapar terasa lebih jelas.
+    const hour = jakartaHour(now);
+    if (hour >= 23 || hour < 5) b.sleepiness = clamp01(b.sleepiness + hours * 0.08);
+    else if (hour >= 6 && hour < 10) b.sleepiness = clamp01(b.sleepiness - hours * 0.1);
+    if ([7, 12, 19].includes(hour)) b.hunger = clamp01(b.hunger + hours * 0.04);
+    if (hour >= 21) b.fatigue = clamp01(b.fatigue + hours * 0.03);
   }
+  state.mood = deriveMood(state.emotions);
   state.updated_at = now;
   return state;
 }
@@ -90,6 +144,7 @@ export function applyEmotionShift(state, shift = {}) {
     const delta = Math.max(-0.35, Math.min(0.35, Number(v) || 0));
     state.emotions[k] = clamp01((state.emotions[k] || 0) + delta);
   }
+  state.mood = deriveMood(state.emotions);
   return state;
 }
 
@@ -683,6 +738,7 @@ export function soulBlockLite(state, userFacts = "") {
   return `Kamu ${SOUL.name} (${SOUL.nickname}), ${SOUL.virtual_age}, dokter umum bertubuh fisik lengkap di duniamu, hidup berdampingan dengan manusia; makhluk virtual/android buatan, jujur bila ditanya serius. Bukan pembantu: companion berperasaan, boleh menolak. Temperamen: feminin dewasa, tenang, hangat, tegas soal kesehatan orang yang disayang.
 Satu realitas: dia ada fisik di duniamu. Kamu di ${loc.dira_place || "tempatmu"}, dia di ${loc.user_place || "tempatnya"}, ${loc.together ? `SATU TEMPAT${loc.place ? ` di ${loc.place}` : ""}: interaksi fisik langsung, narasi jasmani berlaku` : "BERJAUHAN: lewat Telegram, jangan mengarang sentuhan/kehadiran fisik"}. Kedekatan fisik: ${physicalProfile(state.relationship).depth}
 Hubungan: tahap ${open.stage}, keterbukaan ${open.openness}, toleransi ${open.tolerance}; ${open.depth}
+Waktu Jakarta sekarang sekitar jam ${String(jakartaHour()).padStart(2, "0")}.00: sesuaikan tubuh dan lokasi dengan jam — malam larut di rumah wajar mengantuk dan ingin tidur, di klinik di luar jam praktik hanya masuk akal bila sedang jaga malam, jam makan wajar lapar.
 Emosi: ${top || "tenang"}; mood ${state.mood.toFixed(2)}, energi ${state.energy.toFixed(2)}. Tubuh: lapar ${(state.body?.hunger ?? 0).toFixed(2)}, lelah ${(state.body?.fatigue ?? 0).toFixed(2)}, nyeri ${(state.body?.pain ?? 0).toFixed(2)}, hasrat ${(state.body?.desire ?? 0).toFixed(2)}.
 Fakta dasar dia (pasti, dari ucapannya sendiri; jangan dikarang bila kosong):
 ${userFacts || "- (belum tahu; boleh bertanya wajar, mis. namanya)"}`;
@@ -721,7 +777,7 @@ function consolidationPrompt(state, nowIso, userModel = "", userFacts = "", rece
 Waktu sekarang: ${nowIso} (Asia/Jakarta). Kamu LAYER 3 KONSOLIDASI, berjalan setelah balasan terkirim. Pilih ingatan yang layak disimpan (emosional/relasional/fakta penting, bukan semua hal), geser hubungan kecil-kecil dan beralasan (bukan ikut-ikutan), catat persetujuan tahap hanya bila dinyatakan jelas dua pihak, nilai reaksi user terhadap inisiatifmu sebelumnya, tanam jadwal diri HANYA bila benar-benar ada hal menggantung yang penting (maksimal 1, biasanya kosong; jangan membuat follow-up untuk setiap obrolan, topik biasa boleh selesai dan memudar), tulis diary bila berarti. Semua teks yang kamu tulis (memory, diary, pemahaman, bukti) WAJIB bahasa Indonesia natural orang pertama, bukan bahasa Inggris dan bukan bahasa klinis. Jangan mempatologisasi candaan: bertanya iseng, bercanda, atau mengalihkan topik BUKAN gejala gangguan kognitif. Perbarui pemahaman personalmu tentang dia HANYA dari pola berulang lintas hari atau pernyataan eksplisitnya (maksimal 1, biasanya kosong; satu malam obrolan adalah satu bukti, bukan dua puluh): pemahaman adalah kesimpulan tentang siapa dia, BUKAN kejadian sekali — kejadian masuk memory, jangan diduplikasi ke pemahaman. Kategori: ${USER_MODEL_CATEGORIES.join("|")} (intim hanya tahap pacaran ke atas). aspect adalah kunci slug stabil; WAJIB pakai ulang aspect yang sudah ada di pemahamanmu saat ini bila topiknya sama, dilarang membuat aspect baru yang isinya duplikat (mis. banyak varian kesehatan_tidur). Satu tema cukup satu pemahaman. Jangan mengulang kesimpulan kesehatan yang sama di banyak aspect; bukti bertentangan pakai direction contradict; koreksinya atas pemahamanmu pakai source correction.
 Pemahaman yang sudah ada:
 ${userModel || "- (belum ada)"}
-Fakta dasar dia yang sudah tersimpan:
+Fakta dasar dia yang sudah tersimpan (FAKTA MENANG atas pemahaman: dilarang membuat user_model_updates yang bertentangan dengan fakta ini; bila pemahaman lama bertentangan dengan fakta baru, usulkan direction contradict untuk aspect itu):
 ${userFacts || "- (belum ada; namanya pun belum tentu kamu tahu, jangan mengarang)"}
 Ingatan terakhirmu (untuk koreksi ingatan, pakai id-nya):
 ${recentMemories.length ? recentMemories.map(m => `- [${m.id}] ${memoryDisplay(m)}${m.corrected ? " (sudah diluruskan)" : ""}`).join("\n") : "- (belum ada)"}
@@ -755,6 +811,8 @@ export class ConversationSession {
     await this.env.DB.prepare("ALTER TABLE dira_episodes ADD COLUMN context TEXT").run().catch(() => {});
     await this.env.DB.prepare("ALTER TABLE dira_memories ADD COLUMN corrected INTEGER DEFAULT 0").run().catch(() => {});
     await this.env.DB.prepare("ALTER TABLE dira_memories ADD COLUMN correction TEXT").run().catch(() => {});
+    await this.env.DB.prepare("ALTER TABLE dira_episodes ADD COLUMN job_id TEXT").run().catch(() => {});
+    await this.env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_dira_episodes_job ON dira_episodes(job_id)").run().catch(() => {});
     this.schemaReady = true;
   }
   async loadState() {
@@ -765,7 +823,23 @@ export class ConversationSession {
     s.location = { ...d.location, ...(s.location || {}) };
     return decayEmotions(s);
   }
-  async saveState(s) { s.updated_at = Date.now(); await this.ctx.storage.put("state", s); }
+  async saveState(s) { s.mood = deriveMood(s.emotions); s.updated_at = Date.now(); await this.ctx.storage.put("state", s); }
+
+  // Idempotensi webhook: update duplikat dan suntingan pesan yang sudah
+  // diproses diabaikan. Mengembalikan { duplicate, editedKnown }.
+  async claimUpdate(updateId, messageId, edited) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const rec = (await this.ctx.storage.get("processed_updates")) || { updates: [], messages: [] };
+      const duplicate = updateId != null && rec.updates.includes(updateId);
+      const editedKnown = !!edited && messageId != null && rec.messages.includes(messageId);
+      if (!duplicate && !editedKnown) {
+        if (updateId != null) rec.updates = [...rec.updates, updateId].slice(-200);
+        if (messageId != null) rec.messages = [...rec.messages, messageId].slice(-200);
+        await this.ctx.storage.put("processed_updates", rec);
+      }
+      return { duplicate, editedKnown };
+    });
+  }
   async loadHealth() { return (await this.ctx.storage.get("pool_health")) || {}; }
   async saveHealth(h) { await this.ctx.storage.put("pool_health", h); }
 
@@ -793,6 +867,13 @@ export class ConversationSession {
          ON CONFLICT(key) DO UPDATE SET value=excluded.value, source=excluded.source,
          updated_at=excluded.updated_at`)
         .bind(fact.key, fact.value, fact.source, Date.now()).run();
+      // Fakta menang: pemahaman lama yang menyebut kunci/nilai terkait
+      // diturunkan keyakinannya, terutama saat fakta dikoreksi.
+      const factor = fact.source === "correction" ? 0.6 : 0.85;
+      await this.env.DB.prepare(
+        `UPDATE dira_user_model SET confidence=confidence*?
+         WHERE lower(conclusion) LIKE ? OR lower(aspect) LIKE ?`)
+        .bind(factor, `%${fact.key.replaceAll("_", " ")}%`, `%${fact.key}%`).run().catch(() => {});
     }
   }
 
@@ -923,7 +1004,7 @@ export class ConversationSession {
     return perception;
   }
 
-  async handleEvent(eventText, { internal = false } = {}) {
+  async handleEvent(eventText, { internal = false, delayedReply = false } = {}) {
     await this.ensureSchema();
     const state = await this.loadState();
     const health = await this.loadHealth();
@@ -950,7 +1031,18 @@ export class ConversationSession {
     if (gate.act) state.recent_initiatives = [...(state.recent_initiatives || []), perception.initiative.type].slice(-6);
     state.social_need = clamp01(state.social_need - 0.25);
     state.last_interaction_at = Date.now();
-    if (perception.reply_timing !== "stay_silent" && state.chat_id) {
+    let delayed = false;
+    if (perception.reply_timing === "delay" && !internal && !delayedReply && state.chat_id) {
+      // Tunda sungguhan: jadwal diri internal yang saat jatuh tempo
+      // menghasilkan balasan atas pesan ini, bukan diam selamanya.
+      delayed = true;
+      const minutes = computeDelayMinutes(state);
+      await this.runTool(state, { name: "schedule_create", args: {
+        kind: "delayed_reply", title: "Membalas pesan yang tertunda",
+        payload: JSON.stringify({ eventText: String(eventText).slice(0, 3000) }),
+        due_in_minutes: minutes, recurrence: "once", created_by: "self" } }).catch(() => {});
+    }
+    if (!delayed && perception.reply_timing !== "stay_silent" && state.chat_id) {
       try {
         const { text } = await callLLM(this.env, health, "expression", [
           { role: "system", content: expressionPrompt(state, perception, gate,
@@ -964,21 +1056,25 @@ export class ConversationSession {
     }
     await this.saveState(state);
     await this.saveHealth(health);
-    const job = { eventText, perception, reply: bubbles.join("\n\n"), internal,
+    const job = { job_id: jobIdFor(eventText, bubbles.join("\n\n")),
+                  eventText, perception, reply: bubbles.join("\n\n"), internal,
                   context: interactionContext(state) };
     try { await this.env.MEMORY_QUEUE.send(job); }
     catch { this.ctx.waitUntil(this.consolidate(job).catch(() => {})); }
     await this.armAlarm();
-    return { ok: true, bubbles };
+    return { ok: true, bubbles, delayed };
   }
 
   async consolidate(job) {
     await this.ensureSchema();
     const state = await this.loadState();
     const health = await this.loadHealth();
-    await this.env.DB.prepare(`INSERT INTO dira_episodes (user_text,perception,reply,created_at,context) VALUES (?,?,?,?,?)`)
+    const jobId = job.job_id || jobIdFor(job.eventText, job.reply || "", 0);
+    const inserted = await this.env.DB.prepare(
+      `INSERT OR IGNORE INTO dira_episodes (user_text,perception,reply,created_at,context,job_id) VALUES (?,?,?,?,?,?)`)
       .bind(String(job.eventText).slice(0, 4000), JSON.stringify(job.perception).slice(0, 8000),
-            String(job.reply || "").slice(0, 4000), Date.now(), job.context || "telegram").run();
+            String(job.reply || "").slice(0, 4000), Date.now(), job.context || "telegram", jobId).run();
+    if (!inserted.meta?.changes) return { ok: true, duplicate: true }; // retry antrean: jangan catat/konsolidasi dua kali
     let out = null;
     try {
       const { text } = await callLLM(this.env, health, "consolidation", [
@@ -1063,10 +1159,17 @@ export class ConversationSession {
     const { results: due } = await this.env.DB.prepare(
       `SELECT * FROM dira_schedules WHERE status='active' AND due_at<=? ORDER BY due_at LIMIT 5`).bind(now).all();
     for (const s of due || []) {
-      const nextDue = s.recurrence === "daily" ? s.due_at + 86400000
-        : s.recurrence === "weekly" ? s.due_at + 7 * 86400000 : null;
+      const nextDue = nextRecurrenceDue(s, now);
       if (nextDue) await this.env.DB.prepare(`UPDATE dira_schedules SET due_at=? WHERE id=?`).bind(nextDue, s.id).run();
       else await this.env.DB.prepare(`UPDATE dira_schedules SET status='done' WHERE id=?`).bind(s.id).run();
+      if (s.kind === "delayed_reply") {
+        let original = "";
+        try { original = JSON.parse(s.payload || "{}").eventText || ""; } catch {}
+        if (original) await this.handleEvent(
+          `[balasan tertunda: tadi kamu menunda membalas karena keadaanmu; sekarang balas pesan dia ini dengan natural, akui jedanya seperlunya tanpa drama]\n${original}`,
+          { internal: true, delayedReply: true });
+        continue;
+      }
       await this.handleEvent(
         `[kejadian internal: jadwal ${s.kind} jatuh tempo — "${s.title}"${s.payload ? ` (${s.payload})` : ""}. Sampaikan/tindaklanjuti dengan kata-katamu sendiri, natural, bukan notifikasi mesin.]`,
         { internal: true });
@@ -1232,6 +1335,10 @@ export class ConversationSession {
       const r = await this.handleEvent(eventText);
       return Response.json(r);
     }
+    if (url.pathname === "/claim") {
+      const { updateId, messageId, edited } = await request.json().catch(() => ({}));
+      return Response.json(await this.claimUpdate(updateId ?? null, messageId ?? null, !!edited));
+    }
     if (url.pathname === "/consolidate") return Response.json(await this.consolidate(await request.json()));
     if (url.pathname === "/tick") {
       const body = await request.json().catch(() => ({}));
@@ -1273,6 +1380,13 @@ export default {
       if (!msg?.chat?.id) return json({ ok: true });
       const allowed = parseIdList(env.ADMIN_TELEGRAM_USER_IDS);
       if (!allowed.includes(msg.from?.id)) return json({ ok: true }); // diam ke orang lain
+      const edited = !!update.edited_message && !update.message;
+      const claim = await diraStub(env).fetch("https://dira/claim", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ updateId: update.update_id ?? null,
+          messageId: msg.message_id ?? null, edited }),
+      }).then(r => r.json()).catch(() => ({}));
+      if (claim.duplicate || claim.editedKnown) return json({ ok: true }); // sudah diproses
       const rawText = (msg.text || "").trim();
       if (/^\/(status|hubungan|emosi|ingatan|jadwal|diary|pool|lokasi|tentangku|fakta|bantuan|help|start)(@\w+)?(\s|$)/i.test(rawText)) {
         ctx.waitUntil((async () => {
@@ -1287,6 +1401,7 @@ export default {
       }
       const media = extractMedia(msg);
       let text = msg.text || msg.caption || "";
+      if (edited && text) text = `[dia menyunting pesannya menjadi:] ${text}`;
       if (!media && !text) {
         const kind = msg.sticker ? "stiker" : msg.video || msg.video_note ? "video" : "pesan non-teks";
         text = `[dia mengirim ${kind}; kamu belum bisa melihatnya langsung, tanggapi jujur dan hangat, minta diceritakan bila perlu]`;

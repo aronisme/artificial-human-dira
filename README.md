@@ -1,117 +1,66 @@
-# Artificial Human — Companion Virtual
+# Artificial Human — Dira
 
-Makhluk virtual dengan soul, emosi aktif, dan ingatan emosional.
-Bukan pembantu. Untuk sekarang hidup lewat Telegram.
-Rancangan lengkap: [DESIGN.md](DESIGN.md).
-**Rencana pembangunan untuk developer: [DEV_PLAN.md](DEV_PLAN.md).**
+Nadira Prameswari (Dira), 28 tahun, lahir 9 Mei 1998 di Bandung,
+tinggal di Tebet, Jakarta Selatan, dokter umum di Klinik Sehat
+Bersama, Mampang Prapatan, Jakarta Selatan. Makhluk virtual/android
+yang di dunianya bertubuh fisik lengkap dan hidup berdampingan
+dengan manusia. Bukan pembantu: companion berperasaan dengan emosi
+aktif, ingatan emosional, pemahaman personal, dan hubungan bertahap
+menuju istri virtual. Project privat pemiliknya, bukan publik.
 
-## Cara kerja
+Rancangan: [DESIGN.md](DESIGN.md). Rencana pembangunan dan catatan
+pertimbangan pengembangan: [DEV_PLAN.md](DEV_PLAN.md).
+
+## Yang hidup sekarang
+
+Cloudflare Worker `companion-engine` (gratis), satu file module
+`cloudflare/src/worker.js`:
 
 ```text
-Telegram -> Layer 1 Persepsi (LLM + tools) -> Layer 2 Ekspresi (LLM)
-         -> balasan terkirim -> Layer 3 Konsolidasi (LLM, latar belakang)
-State emosi + ingatan + diary tersimpan di SQLite (data/companion.db)
-Heartbeat: emosi meluruh seiring waktu, walau tidak ada pesan.
+Telegram webhook -> Durable Object "Dira" (satu aktor)
+  Layer 1 Persepsi (LLM + tools: web_search Tavily, jadwal, ingatan)
+  Layer 2 Ekspresi (bubble natural bahasa Indonesia)
+  -> balasan terkirim
+  Layer 3 Konsolidasi (antrean, latar belakang: ingatan, pemahaman,
+     fakta dasar, koreksi, hubungan, diary, jadwal diri)
+Heartbeat alarm + cron: emosi/tubuh bergerak, jadwal jatuh tempo,
+sapaan proaktif dengan jam tenang 23.00-07.00 Asia/Jakarta.
+LLM pool multi-provider (Gemini/Groq/Mistral/OpenRouter/Workers AI)
+dengan routing per layer, failover, cooldown/circuit breaker.
 ```
 
-## Tools informasi luar (pencarian web)
+Satu realitas, tanpa mode: pemilik ada fisik di dunia Dira;
+berjauhan lewat Telegram, satu tempat interaksi fisik langsung.
+Lokasi berubah otomatis dari percakapan.
 
-Pencarian web adalah tool **layer 1 saja**:
+Sudah jalan: teks, voice note (transkrip + nada), gambar dengan/
+tanpa caption, ingatan yang bisa dikoreksi, pemahaman personal
+terpisah dari ingatan kejadian, fakta dasar terstruktur (hanya dari
+pernyataan eksplisit/koreksi), konteks memudar setelah 6 jam,
+idempotensi webhook/konsolidasi, balasan tertunda yang benar-benar
+dijadwalkan.
 
-1. Layer 1 menilai pesan. Kalau butuh info luar/terbaru yang tidak
-   dia ketahui, dia meminta `web_search` dengan query kata kunci.
-2. Sistem menjalankan pencarian ke provider (Tavily / Brave /
-   SearXNG self-host), maksimal 3 permintaan, 2 putaran.
-3. Hasil (judul, URL, cuplikan) kembali ke layer 1 untuk ditafsirkan:
-   mana yang relevan, mana yang bertentangan, apa artinya baginya.
-4. Layer 2 menyampaikan dengan kata-katanya sendiri, menyebut
-   sumber secara wajar. Bukan menempel hasil pencarian mentah.
-5. Layer 3 boleh mencatat fakta/kejadian pentingnya ke ingatan.
-
-Aturan privasi & izin:
-
-- Query hanya kata kunci topik. Data pribadi dan isi ingatan
-  **tidak boleh** ikut terkirim ke mesin pencari.
-- Tool baca (web search, waktu, cari ingatan) boleh dia pakai sendiri.
-- Tool berdampak keluar (kirim pesan ke orang lain, ubah/hapus data,
-  uang) wajib izin pemilik — belum diaktifkan di MVP.
-- Semua pemakaian tool dicatat di tabel `tool_log`.
-
-Kenapa provider pencarian terpisah, bukan bawaan model? Supaya bisa
-diganti (berbayar yang rapi seperti Tavily/Brave, atau gratis
-self-host SearXNG), sumbernya jelas, dan biayanya terkendali.
-
-## Penjadwalan & inisiatif
-
-Tool `schedule_create/list/cancel` di layer 1, dua arah:
-
-- **Untuk user**: "ingatkan aku minum obat jam 8" -> jadwal
-  `reminder_user`, sekali/harian/mingguan/interval, zona Asia/Jakarta.
-  Waktu ambigu ditanyakan dulu, tidak ditebak.
-- **Untuk dirinya sendiri**: follow-up, check-in, diary, reflection —
-  ditanam layer 3 setelah percakapan, atau dibuat layer 1 atas
-  keinginannya sendiri.
-
-Inisiatif/proaktif **bukan** layer 3 saja: layer 3 menanam niat,
-heartbeat menilai saatnya (kebutuhan sosial, lama diam, hal belum
-selesai, emosi menggantung vs jam tenang, batas sapaan/hari,
-cooldown). Jadwal jatuh tempo dan sapaan proaktif masuk lagi sebagai
-kejadian internal lewat 3 layer yang sama, jadi tetap terasa seperti
-dia — dan dia boleh memutuskan diam.
-
-Di **percakapan aktif** inisiatifnya muncul di dalam balasan: layer 1
-mengusulkan kemauannya (bertanya balik, pendapat, mengungkit ingatan,
-mengajak, menggoda, memasang batas), lalu sistem meremnya
-(`initiative.py`) — momen serius/sedih inisiatif yang merebut arah
-ditahan dan dia cukup mendengarkan, inisiatif yang baru dipakai
-diredam supaya tidak mengulang, dan layer 3 belajar dari reaksimu
-terhadap inisiatif sebelumnya (`initiative_preferences` di state):
-yang disambut menguat, yang bikin risih melemah pelan-pelan.
-
-## Menjalankan
-
-Tidak ada dependensi luar: Python 3.11+ saja.
-
-```bash
-cd artificial-human
-
-# 1) Demo pipa 3 layer tanpa API key (mode mock)
-PYTHONPATH=src python3 -m artificial_human.main --demo "halo, aku senang hari ini"
-
-# 2) Tes emosi & ingatan
-python3 -m unittest discover -s tests
-
-# 3) Hidup beneran di Telegram
-cp .env.example .env   # isi LLM_API_KEY, TELEGRAM_BOT_TOKEN,
-                       # TELEGRAM_ALLOWED_USER_IDS, SEARCH_PROVIDER + key
-PYTHONPATH=src python3 -m artificial_human.main --telegram
-```
-
-Bot dibuat lewat @BotFather di Telegram. `TELEGRAM_ALLOWED_USER_IDS`
-adalah ID Telegram pemilik (bisa dilihat lewat @userinfobot);
-bot diam saja untuk orang lain.
+Command belakang layar Telegram (khusus pemilik): `/status`
+`/hubungan` `/emosi` `/ingatan` `/jadwal` `/diary` `/pool`
+`/lokasi` `/tentangku` `/fakta` `/bantuan`.
 
 ## Struktur
 
 ```text
-soul.json                  identitas, temperamen, nilai, gaya bicara
-src/artificial_human/
-  config.py                .env: LLM, Telegram, provider pencarian
-  db.py                    SQLite: state, memories, episodes, diary, tool_log
-  emotion.py               pergeseran emosi (dibatasi) + peluruhan waktu
-  memory.py                pengambilan ingatan (relevansi+emosi+kebaruan)
-  llm.py                   klien OpenAI-compatible + mode mock
-  tools.py                 registry tool + web_search (Tavily/Brave/SearXNG)
-  layers.py                layer 1 persepsi, 2 ekspresi, 3 konsolidasi, heartbeat
-  telegram_bot.py          long polling, allowlist pemilik
-  main.py                  CLI: --demo / --telegram / --heartbeat
-tests/                     tes emosi persisten & ingatan emosional
-data/companion.db          dibuat otomatis; ini "hidupnya" — backup file ini
+cloudflare/src/worker.js     yang hidup: Worker + Durable Object Dira
+cloudflare/tests/            tes unit (node --test)
+cloudflare/deploy.py         deploy via API, mempertahankan secrets
+cloudflare/wrangler.toml     contoh konfigurasi bindings
+soul.json                    identitas Dira yang berlaku
+DESIGN.md / DEV_PLAN.md      rancangan dan rencana (pertimbangan)
+archive/python-prototype/    prototipe Python lama, TIDAK dipakai
 ```
 
-## Berikutnya
+## Tes
 
-- Voice note (transkrip + nada) dan foto di layer 1
-- Embedding untuk ingatan (mengganti pencocokan kata)
-- Diary malam + menyapa duluan (heartbeat proaktif, dengan batas)
-- Webhook + hosting 24 jam (VPS kecil cukup)
+```bash
+cd cloudflare && node --check src/worker.js && node --test tests/worker.test.mjs
+```
+
+Secrets (token Telegram, key LLM pool, Tavily) hanya sebagai
+Cloudflare Worker secrets, tidak pernah di repo atau chat.

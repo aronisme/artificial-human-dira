@@ -9,6 +9,7 @@ import {
   mergeUserModel, formatUserModel, TELEGRAM_COMMANDS, SOUL,
   validateUserFact, formatUserFacts, validateMemoryCorrection,
   applyMemoryCorrection, memoryDisplay, scoreMemory, soulBlock, soulBlockLite,
+  deriveMood, stableHash, jobIdFor, nextRecurrenceDue, computeDelayMinutes,
 } from "../src/worker.js";
 
 test("parseKeys: JSON array, koma, newline", () => {
@@ -257,4 +258,36 @@ test("soulBlockLite lebih ramping dari soulBlock dan memuat fakta", () => {
   assert.match(lite, /nama: Aron/);
   assert.match(soulBlockLite(s), /belum tahu/); // nama kosong tidak dikarang
   assert.ok(TELEGRAM_COMMANDS.map((c) => c.command).includes("fakta"));
+});
+
+test("mood diturunkan dari emosi aktif", () => {
+  assert.equal(deriveMood({}), 0);
+  assert.ok(deriveMood({ joy: 0.8, affection: 0.5 }) > 0.3);
+  assert.ok(deriveMood({ sadness: 0.8, anger: 0.5 }) < -0.3);
+  const s = defaultState(); s.mood = 0.99;
+  applyEmotionShift(s, { sadness: 0.3 });
+  assert.ok(s.mood < 0, "mood mengikuti emosi, bukan nilai lama");
+  const d = decayEmotions(s, Date.now() + 3600000);
+  assert.equal(d.mood, deriveMood(d.emotions));
+});
+
+test("idempotensi: hash dan job id stabil untuk job yang sama", () => {
+  assert.equal(stableHash("halo"), stableHash("halo"));
+  assert.notEqual(stableHash("halo"), stableHash("halo!"));
+  assert.equal(jobIdFor("pesan", "balasan", 123), jobIdFor("pesan", "balasan", 123));
+  assert.notEqual(jobIdFor("pesan", "balasan", 123), jobIdFor("pesan", "balasan", 124));
+});
+
+test("jadwal berulang dari sekarang, bukan due lama", () => {
+  const now = 1_800_000_000_000;
+  assert.equal(nextRecurrenceDue({ recurrence: "daily", due_at: now - 3 * 86400000 }, now), now + 86400000);
+  assert.equal(nextRecurrenceDue({ recurrence: "weekly", due_at: now - 999 }, now), now + 7 * 86400000);
+  assert.equal(nextRecurrenceDue({ recurrence: "once", due_at: now - 999 }, now), null);
+});
+
+test("delay balasan: energi rendah lebih lama, jam tenang sampai pagi", () => {
+  const noon = Date.parse("2026-12-13T05:00:00Z"); // 12.00 Jakarta
+  assert.ok(computeDelayMinutes({ energy: 0.2 }, noon) > computeDelayMinutes({ energy: 0.9 }, noon));
+  const night = Date.parse("2026-12-13T17:00:00Z"); // 00.00 Jakarta
+  assert.ok(computeDelayMinutes({ energy: 0.9 }, night) >= 400);
 });
