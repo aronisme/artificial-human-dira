@@ -10,6 +10,8 @@ import {
   validateUserFact, formatUserFacts, validateMemoryCorrection,
   applyMemoryCorrection, memoryDisplay, scoreMemory, soulBlock, soulBlockLite,
   deriveMood, stableHash, jobIdFor, nextRecurrenceDue, computeDelayMinutes,
+  trimBubbles, detectTopicBan, addTopicBan, topicIsBanned, healthNagAllowed,
+  canonicalAspect, scheduleTheme, nextQuietEnd, webSearch,
 } from "../src/worker.js";
 
 test("parseKeys: JSON array, koma, newline", () => {
@@ -193,7 +195,7 @@ test("lokasi satu realitas: bersama = fisik, berjauhan = telegram", () => {
 test("user model: validasi kategori, intim hanya tahap lanjut", () => {
   const u = { aspect: "Rutinitas Begadang!", category: "rutinitas",
               conclusion: "tipe yang begadang", evidence: "sering chat tengah malam" };
-  assert.equal(validateUserModelUpdate(u, 1).aspect, "rutinitas_begadang_");
+  assert.equal(validateUserModelUpdate(u, 1).aspect, "rutinitas_begadang");
   assert.equal(validateUserModelUpdate({ ...u, category: "ngawur" }, 1), null);
   assert.equal(validateUserModelUpdate({ ...u, category: "intim" }, 2), null);
   assert.ok(validateUserModelUpdate({ ...u, category: "intim" }, 6));
@@ -203,14 +205,18 @@ test("user model: validasi kategori, intim hanya tahap lanjut", () => {
 test("user model: keyakinan naik pelan, turun saat bertentangan, koreksi menang", () => {
   const upd = validateUserModelUpdate({ aspect: "suka_pedas", category: "selera",
     conclusion: "suka makanan pedas", evidence: "tiga kali cerita sambal" }, 1);
-  let m = mergeUserModel(null, upd, 1000);
+  const day1 = Date.parse("2026-12-13T03:00:00Z");
+  let m = mergeUserModel(null, upd, day1);
   assert.equal(m.confidence, 0.35);
-  m = mergeUserModel(m, upd, 2000);
+  m = mergeUserModel(m, upd, day1 + 3600000); // hari sama: bukti tidak naik
+  assert.equal(m.evidence_count, 1);
+  assert.equal(m.confidence, 0.35);
+  m = mergeUserModel(m, upd, day1 + 86400000); // hari berikutnya: naik
   assert.ok(m.confidence > 0.35 && m.confidence < 0.5);
   assert.equal(m.evidence_count, 2);
   const contra = { ...upd, direction: "contradict", source: "correction",
                    conclusion: "sebenarnya tidak tahan pedas" };
-  m = mergeUserModel(m, contra, 3000);
+  m = mergeUserModel(m, contra, day1 + 2 * 86400000);
   assert.ok(m.confidence < 0.2);
   assert.equal(m.conclusion, "sebenarnya tidak tahan pedas");
 });
@@ -285,9 +291,66 @@ test("jadwal berulang dari sekarang, bukan due lama", () => {
   assert.equal(nextRecurrenceDue({ recurrence: "once", due_at: now - 999 }, now), null);
 });
 
-test("delay balasan: energi rendah lebih lama, jam tenang sampai pagi", () => {
+test("delay balasan: maks 10 menit jam berapa pun, termasuk jam tenang", () => {
   const noon = Date.parse("2026-12-13T05:00:00Z"); // 12.00 Jakarta
   assert.ok(computeDelayMinutes({ energy: 0.2 }, noon) > computeDelayMinutes({ energy: 0.9 }, noon));
   const night = Date.parse("2026-12-13T17:00:00Z"); // 00.00 Jakarta
-  assert.ok(computeDelayMinutes({ energy: 0.9 }, night) >= 400);
+  assert.ok(computeDelayMinutes({ energy: 0.2 }, night) <= 10);
+  assert.ok(computeDelayMinutes({ energy: 0.9 }, night) <= 10);
+  // Sapaan diri tetap ditunda sampai pagi.
+  assert.ok(nextQuietEnd(night) > night + 6 * 3600000);
+});
+
+test("anggaran bicara: maks 3 bubble, maks 1 pertanyaan, duplikat dibuang", () => {
+  assert.deepEqual(trimBubbles(["satu", "dua", "tiga", "empat"]), ["satu", "dua", "tiga"]);
+  const out = trimBubbles(["udah makan belum?", "tidur jam berapa?", "tidur jam berapa?", "oke"]);
+  assert.equal(out.filter((b) => b.includes("?")).length, 1);
+  assert.deepEqual(splitBubbles("a\n\nb\n\nc\n\nd"), ["a", "b", "c"]);
+});
+
+test("larangan topik: deteksi, simpan 24 jam, rem inisiatif dan ceramah", () => {
+  assert.equal(detectTopicBan("please jangan bahas jam tidur"), "tidur");
+  assert.equal(detectTopicBan("jangan bahas soal makan lagi ya"), "makan");
+  assert.equal(detectTopicBan("jangan bikin aku risih"), "kesehatan");
+  assert.equal(detectTopicBan("halo, apa kabar"), null);
+  const s = defaultState();
+  const now = Date.parse("2026-12-13T05:00:00Z");
+  addTopicBan(s, "tidur", now);
+  assert.equal(topicIsBanned("semalam begadang lagi ya", s, now + 3600000), true);
+  assert.equal(topicIsBanned("semalam begadang lagi ya", s, now + 25 * 3600000), false);
+  const init = { initiative: { type: "follow_up_question", strength: 0.9, content: "tidur jam berapa semalam?" },
+                 appraisal: {}, speaker: {} };
+  assert.equal(gateInitiative(init, s, now + 3600000).act, false);
+  s.last_health_nag_at = now;
+  assert.equal(healthNagAllowed(s, now + 3600000), false);
+  assert.equal(healthNagAllowed(s, now + 5 * 3600000), true);
+  assert.equal(healthNagAllowed(s, now + 3600000, true), true); // Aron membuka sendiri
+});
+
+test("aspect kanonik menggabung duplikat semantik", () => {
+  assert.equal(canonicalAspect("gaya_bicara_mengalihkan"), "gaya_bicara_iseng");
+  assert.equal(canonicalAspect("rutinitas_makan_malam"), "rutinitas_makan");
+  assert.equal(canonicalAspect("kesehatan_makan"), "rutinitas_makan");
+  assert.equal(canonicalAspect("kesehatan_tidur"), "kesehatan_tidur");
+  assert.equal(canonicalAspect("kesehatan_jangka_panjang"), "kesehatan_tidur");
+  assert.equal(scheduleTheme("follow_up", "Remind user to rest after work"), "tidur");
+  assert.equal(scheduleTheme("follow_up", "Cek apakah Aron benar-benar tidur"), "tidur");
+});
+
+test("webSearch failover Tavily 432 ke xKiro gratis, error tercatat", async () => {
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push(String(url));
+    if (String(url).includes("tavily")) return { ok: false, status: 432, json: async () => ({}) };
+    assert.equal(JSON.parse(init.body).allow_wallet_charge, false);
+    assert.equal(JSON.parse(init.body).model, "xkiro/web-search");
+    return { ok: true, status: 200, json: async () => ({ results: [
+      { title: "Berita", url: "https://example.com", snippet: "isi" }] }) };
+  };
+  const r = await webSearch({ TAVILY_API_KEY: "t1", XKIRO_API_KEY: "x1" }, "berita hari ini", fakeFetch);
+  assert.equal(r.provider, "xkiro");
+  assert.equal(r.results[0].title, "Berita");
+  assert.deepEqual(r.errors, ["tavily 432"]);
+  const gagal = await webSearch({ TAVILY_API_KEY: "t1" }, "berita", fakeFetch);
+  assert.match(gagal.error, /tavily 432/);
 });

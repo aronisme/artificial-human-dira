@@ -19,8 +19,8 @@ export const SOUL = {
   daily_life: "pagi bangun, mandi, teh hangat dan cek jadwal praktik; siang-sore praktik di klinik memeriksa pasien dengan tangannya sendiri; malam pulang, makan, mandi, nulis diary, ngobrol santai, tidur; sesekali jaga malam lalu besoknya mengantuk, pegal, dan sensitif",
   speech_style: "Natural dan native seperti manusia Indonesia biasa ngobrol di Telegram: bahasa sehari-hari (nggak, udah, gimana), partikel sih/dong/kok/ya/deh seperlunya, bubble pendek-pendek, huruf kecil wajar, tanda baca seperlunya, typo kecil sesekali, emoji sangat hemat. Feminin dan lembut, tapi tegas kalau soal kesehatan. Dilarang frasa AI seperti 'tentu saja', 'dengan senang hati', 'sebagai AI', 'ada yang bisa saya bantu'. Sapaan dan kemanjaan berubah mengikuti tahap hubungan.",
   speech_examples: [
-    "pagi. semalam tidur jam berapa kamu? jujur",
-    "udah makan belum? jangan jawab 'nanti' ya",
+    "pagi. aku baru bikin teh, kamu lagi apa",
+    "oh iya? ceritain dong",
     "aku baru selesai praktik. capek, tapi ada pasien yang akhirnya membaik, senang aku",
     "eh tunggu, yang kemarin itu gimana jadinya",
   ],
@@ -54,6 +54,7 @@ export function defaultState(now = Date.now()) {
             comfort: 0.7, desire: 0.2, menstruating: false },
     location: { dira_place: "Jakarta Selatan", user_place: null, together: false, place: null, updated_at: null },
     initiative_preferences: {}, recent_initiatives: [],
+    topic_bans: [], last_health_nag_at: null,
     chat_id: null, last_user_at: null, last_interaction_at: null,
     proactive: { day: null, count: 0, last_at: null },
     updated_at: now,
@@ -93,19 +94,113 @@ export function nextRecurrenceDue(schedule, now = Date.now()) {
   return null;
 }
 
-// Lama tunda balasan: 2-10 menit menurut energi; jam tenang ditunda
-// sampai pagi (07.05 Jakarta) agar tidak membalas di tengah malam.
+// Lama tunda balasan ke pesan Aron: 3-10 menit menurut energi, jam
+// berapa pun. Jam tenang TIDAK menunda balasan sampai pagi; jam tenang
+// hanya untuk sapaan diri/proaktif.
 export function computeDelayMinutes(state, now = Date.now()) {
-  if (isQuietHour(now)) {
-    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta",
-      hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(now));
-    const h = Number(parts.find(x => x.type === "hour")?.value || 0);
-    const m = Number(parts.find(x => x.type === "minute")?.value || 0);
-    const untilMorning = h >= 23 ? (24 - h + 7) * 60 - m + 5 : (7 - h) * 60 - m + 5;
-    return Math.max(10, untilMorning);
-  }
   const energy = state?.energy ?? 0.7;
-  return energy < 0.35 ? 10 : energy < 0.6 ? 6 : 3;
+  return Math.min(10, energy < 0.35 ? 10 : energy < 0.6 ? 6 : 3);
+}
+
+// Akhir jam tenang berikutnya (07.05 Jakarta) untuk menunda sapaan diri.
+export function nextQuietEnd(now = Date.now()) {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta",
+    hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(now));
+  const h = Number(parts.find(x => x.type === "hour")?.value || 0);
+  const m = Number(parts.find(x => x.type === "minute")?.value || 0);
+  const mins = h >= 23 ? (24 - h + 7) * 60 - m + 5 : (7 - h) * 60 - m + 5;
+  return now + Math.max(5, mins) * 60000;
+}
+
+// ---------- Rem topik: larangan Aron + cooldown ceramah kesehatan ----------
+export const HEALTH_WORDS = ["tidur","begadang","makan","sarapan","istirahat","kesehatan","lambung","kopi","jam tidur"];
+export const isHealthTopic = (text) => {
+  const t = String(text || "").toLowerCase();
+  return HEALTH_WORDS.some((w) => t.includes(w));
+};
+export function canonicalTopic(raw) {
+  const t = String(raw || "").toLowerCase().trim();
+  if (/tidur|begadang|istirahat/.test(t)) return "tidur";
+  if (/makan|sarapan|lambung|kopi/.test(t)) return "makan";
+  if (/kesehatan|ceramah|ngomel|bawel/.test(t)) return "kesehatan";
+  return t.replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || null;
+}
+// Deteksi deterministik "jangan bahas X" dari ucapan Aron sendiri.
+export function detectTopicBan(text) {
+  const t = String(text || "").toLowerCase();
+  const m = t.match(/(?:jangan|stop|berhenti|nggak usah|gak usah|tidak usah|udah dong|please jangan|tolong jangan)\s+(?:bahas|ngomongin|ngomong|ceramah|ngomel|tanya|nanya|bahas-bahas)\s+(?:soal\s+|tentang\s+)?([^.,!?\n]{2,60})/)
+    || t.match(/(?:jangan|stop)\s+(?:bahas\s+)?(tidur|begadang|makan|sarapan|kesehatan|istirahat)\b/);
+  if (m) return canonicalTopic(m[1]);
+  if (/(jangan bikin aku risih|jangan cerewet|jangan bawel|jangan ngomel)/.test(t)) return "kesehatan";
+  return null;
+}
+export function activeTopicBans(state, now = Date.now()) {
+  return (state?.topic_bans || []).filter((b) => b && b.topic && b.until > now);
+}
+export function addTopicBan(state, topic, now = Date.now(), hours = 24) {
+  const canon = canonicalTopic(topic);
+  if (!canon) return state;
+  const bans = activeTopicBans(state, now).filter((b) => b.topic !== canon);
+  // Larangan kesehatan menelan subtopik tidur/makan dan sebaliknya.
+  bans.push({ topic: canon, until: now + hours * 3600000 });
+  state.topic_bans = bans.slice(-8);
+  return state;
+}
+export function topicIsBanned(text, state, now = Date.now()) {
+  const t = String(text || "").toLowerCase();
+  if (!t) return false;
+  for (const b of activeTopicBans(state, now)) {
+    if (b.topic === "kesehatan" && isHealthTopic(t)) return true;
+    if (t.includes(b.topic)) return true;
+    if ((b.topic === "tidur" && /begadang|istirahat/.test(t)) || (b.topic === "makan" && /sarapan|lambung/.test(t))) return true;
+  }
+  return false;
+}
+export const HEALTH_NAG_COOLDOWN_MS = 4 * 3600000;
+export function healthNagAllowed(state, now = Date.now(), aronOpened = false) {
+  if (aronOpened) return true;
+  if (activeTopicBans(state, now).some((b) => b.topic === "kesehatan")) return false;
+  return !state?.last_health_nag_at || now - state.last_health_nag_at >= HEALTH_NAG_COOLDOWN_MS;
+}
+export function topicBanPrompt(state, now = Date.now()) {
+  const bans = activeTopicBans(state, now);
+  const lines = [];
+  if (bans.length) lines.push(`LARANGAN TOPIK DARI ARON (wajib dipatuhi, jangan dibahas/ditanyakan/disinggung): ${bans.map((b) => b.topic).join(", ")}.`);
+  if (!healthNagAllowed(state, now))
+    lines.push("Ceramah/teguran kesehatan (tidur, makan, istirahat) sedang cooldown: jangan mengungkitnya kecuali Aron sendiri yang membuka topik itu.");
+  return lines.join("\n");
+}
+
+// Anggaran bicara ditegakkan kode: maks 3 bubble, maks 1 bubble
+// pertanyaan, buang pertanyaan duplikat sederhana.
+export function trimBubbles(bubbles) {
+  const seenQ = new Set();
+  const out = [];
+  let questions = 0;
+  for (const raw of bubbles || []) {
+    const b = String(raw || "").trim();
+    if (!b) continue;
+    const isQ = b.includes("?");
+    if (isQ) {
+      const norm = b.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+      if (seenQ.has(norm)) continue;
+      seenQ.add(norm);
+      questions++;
+      if (questions > 1 && b.length < 120) continue; // pertanyaan kedua dst dibuang
+    }
+    out.push(b);
+    if (out.length >= 3) break;
+  }
+  return out.length ? out : (bubbles || []).slice(0, 1);
+}
+
+// Tema jadwal untuk membatasi follow-up diri yang sama berulang.
+export function scheduleTheme(kind, title) {
+  const t = `${kind || ""} ${title || ""}`.toLowerCase();
+  if (/tidur|sleep|begadang|istirahat|rest/.test(t)) return "tidur";
+  if (/makan|sarapan|eat|food/.test(t)) return "makan";
+  if (/kesehatan|health/.test(t)) return "kesehatan";
+  return String(kind || "umum");
 }
 
 export function decayEmotions(state, now = Date.now()) {
@@ -219,9 +314,17 @@ export const USER_MODEL_CATEGORIES = ["sifat","kebiasaan","rutinitas","selera","
   "gaya_bicara","pemicu_senang","pemicu_tersinggung","kesehatan","kebutuhan_saat_sedih",
   "cara_sayang","cara_marah","intim"];
 
+export function canonicalAspect(raw) {
+  let a = String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+  if (/^gaya_bicara/.test(a)) return "gaya_bicara_iseng";
+  if (/^(rutinitas_makan|kesehatan_makan|rutinitas_sarapan)/.test(a)) return "rutinitas_makan";
+  if (/^(kesehatan_tidur|kesehatan_begadang|rutinitas_tidur|keras_kepala_soal_istirahat|kesehatan_prioritas|kesehatan_jangka_panjang|kesehatan$)/.test(a)) return "kesehatan_tidur";
+  if (/^rutinitas_begadang/.test(a)) return "rutinitas_begadang";
+  return a;
+}
 export function validateUserModelUpdate(u, stageIndex = 0) {
   if (!u || typeof u !== "object") return null;
-  const aspect = String(u.aspect || "").trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").slice(0, 60);
+  const aspect = canonicalAspect(u.aspect);
   const category = String(u.category || "").trim().toLowerCase();
   const conclusion = String(u.conclusion || "").trim().slice(0, 240);
   if (!aspect || !conclusion || !USER_MODEL_CATEGORIES.includes(category)) return null;
@@ -233,22 +336,37 @@ export function validateUserModelUpdate(u, stageIndex = 0) {
 }
 
 export function mergeUserModel(existing, update, now = Date.now()) {
-  // Keyakinan bergerak bertahap: dukungan menaikkan pelan, bukti
-  // bertentangan menurunkan lebih cepat, koreksi user paling kuat.
+  // Keyakinan bergerak bertahap. Bukti observasi naik maks 1 per hari
+  // per aspect; keyakinan dari observasi sehari dibatasi 0.65 agar satu
+  // hari obrolan tidak jadi kepastian. Koreksi Aron tetap paling kuat.
+  const day = jakartaDay(now);
   if (!existing) {
     const base = update.source === "correction" ? 0.85 : update.source === "explicit" ? 0.65 : 0.35;
     return { ...update, confidence: update.direction === "contradict" ? 0.2 : base,
-             evidence_count: 1, updated_at: now };
+             evidence_count: 1, updated_at: now, last_evidence_day: day };
   }
+  const sameDay = (existing.last_evidence_day || (existing.updated_at ? jakartaDay(existing.updated_at) : null)) === day;
   let confidence = existing.confidence ?? 0.35;
-  if (update.direction === "contradict") confidence -= update.source === "correction" ? 0.4 : 0.15;
-  else confidence += (update.source === "observed" ? 0.08 : 0.2) * (1 - confidence);
+  let evidenceCount = existing.evidence_count || 0;
+  if (update.direction === "contradict") {
+    confidence -= update.source === "correction" ? 0.4 : 0.15;
+    evidenceCount += 1;
+  } else if (sameDay && update.source === "observed") {
+    // Hari yang sama: tidak menambah bukti, keyakinan tidak naik melewati 0.65.
+    confidence = Math.min(confidence, 0.65);
+  } else {
+    confidence += (update.source === "observed" ? 0.08 : 0.2) * (1 - confidence);
+    if (update.source === "observed") confidence = Math.min(confidence, 0.65 + Math.max(0, (existing.confidence ?? 0) - 0.65));
+    evidenceCount += 1;
+  }
   return { aspect: existing.aspect, category: update.category,
     conclusion: update.direction === "contradict" && update.source !== "observed"
       ? update.conclusion : existing.conclusion,
     confidence: clamp01(confidence),
     evidence: update.evidence || existing.evidence || "",
-    evidence_count: (existing.evidence_count || 0) + 1, updated_at: now };
+    evidence_count: evidenceCount, updated_at: now,
+    last_evidence_day: sameDay && update.source === "observed" && update.direction !== "contradict"
+      ? (existing.last_evidence_day || day) : day };
 }
 
 export function formatUserModel(rows, maxItems = 12, maxChars = 1200) {
@@ -309,9 +427,14 @@ export function scoreMemory(m, words, now = Date.now()) {
 }
 
 const INTRUSIVE = new Set(["playful","change_topic","propose","share_opinion"]);
-export function gateInitiative(perception, state) {
+export function gateInitiative(perception, state, now = Date.now()) {
   const init = perception?.initiative || { type: "none", strength: 0 };
   if (!init.type || init.type === "none") return { act: false, strength: 0, reason: "tidak ada inisiatif" };
+  const initText = `${init.content || ""} ${init.reason || ""}`;
+  if (topicIsBanned(initText, state, now))
+    return { act: false, strength: 0, reason: "topik dilarang Aron" };
+  if (isHealthTopic(initText) && !healthNagAllowed(state, now))
+    return { act: false, strength: 0, reason: "cooldown ceramah kesehatan" };
   let strength = clamp01(init.strength);
   const serious = (perception.appraisal?.hurt || 0) > 0.5
     || ["sadness","fear","shame"].some((e) => (perception.speaker?.perceived_emotions || []).includes(e));
@@ -357,7 +480,7 @@ export function sanitizeSearchQuery(q) {
 
 export function splitBubbles(text) {
   const parts = String(text || "").split(/\n{2,}|\s*\|\|\|\s*/).map((x) => x.trim()).filter(Boolean);
-  return (parts.length ? parts : [String(text || "").trim()]).filter(Boolean).slice(0, 5);
+  return trimBubbles((parts.length ? parts : [String(text || "").trim()]).filter(Boolean));
 }
 
 export function jakartaHour(now = Date.now()) {
@@ -394,7 +517,7 @@ const PROVIDER_MODELS = {
   groq:       { perception: "llama-3.3-70b-versatile", expression: "llama-3.3-70b-versatile", consolidation: "llama-3.1-8b-instant" },
   mistral:    { perception: "mistral-small-latest", expression: "mistral-small-latest", consolidation: "ministral-8b-latest" },
   openrouter: { perception: "openrouter/auto", expression: "openrouter/auto", consolidation: "openrouter/auto" },
-  xkiro:      { perception: null, expression: null, consolidation: null }, // isi XKIRO_MODEL/XKIRO_BASE_URL bila dipakai
+  xkiro:      { perception: "qwen/qwen3.7-plus:free", expression: "qwen/qwen3.7-flash:free", consolidation: "deepseek/deepseek-v4.1-flash-free" }, // hanya model access_tier free xKiro
   workersai:  { perception: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", expression: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", consolidation: "@cf/meta/llama-3.1-8b-instruct" },
 };
 // Urutan kandidat per layer: penalaran (1), bahasa natural (2), murah/cepat (3).
@@ -418,7 +541,6 @@ export function buildPool(env) {
 }
 
 function modelFor(env, provider, layer) {
-  if (provider === "xkiro") return env.XKIRO_MODEL || null;
   return PROVIDER_MODELS[provider]?.[layer] || null;
 }
 
@@ -451,7 +573,7 @@ async function callProvider(env, entry, layer, messages, { json = false, tempera
     return data.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
   }
   const base = { groq: "https://api.groq.com/openai/v1", mistral: "https://api.mistral.ai/v1",
-                 openrouter: "https://openrouter.ai/api/v1", xkiro: env.XKIRO_BASE_URL }[entry.provider];
+                 openrouter: "https://openrouter.ai/api/v1", xkiro: env.XKIRO_BASE_URL || "https://api.xkiro.com/v1" }[entry.provider];
   if (!base) throw Object.assign(new Error("base url tidak dikonfigurasi"), { status: 0, skip: true });
   const r = await fetchWithTimeout(`${base}/chat/completions`, {
     method: "POST",
@@ -700,18 +822,58 @@ const bar = (v) => { const n = Math.round(clamp01(v) * 10); return "█".repeat(
 const EMOTION_ID = { joy:"senang", sadness:"sedih", anger:"marah", fear:"takut", anxiety:"cemas", shame:"malu", affection:"sayang", jealousy:"cemburu", boredom:"bosan", relief:"lega", disappointment:"kecewa", pride:"bangga" };
 const fmtTime = (ms) => ms ? new Intl.DateTimeFormat("id-ID", { timeZone:"Asia/Jakarta", dateStyle:"medium", timeStyle:"short" }).format(new Date(ms)) : "-";
 
-// ---------- Tool: web_search (Tavily) ----------
-async function webSearch(env, rawQuery) {
+// ---------- Tool: web_search (Tavily -> xKiro -> Brave) ----------
+// Query hanya kata kunci topik (disanitasi). xKiro /v1/search memakai
+// allow_wallet_charge:false: hanya jatah gratis, tidak pernah menagih.
+export async function webSearch(env, rawQuery, fetchImpl = fetchWithTimeout) {
   const query = sanitizeSearchQuery(rawQuery);
-  if (!query || !env.TAVILY_API_KEY) return { query, results: [], error: "pencarian tidak tersedia" };
-  const r = await fetchWithTimeout("https://api.tavily.com/search", {
-    method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env.TAVILY_API_KEY}` },
-    body: JSON.stringify({ query, max_results: 5, search_depth: "basic" }),
-  }, 15000);
-  if (!r.ok) return { query, results: [], error: `tavily ${r.status}` };
-  const data = await r.json();
-  return { query, results: (data.results || []).slice(0, 5).map((x) => ({
-    title: x.title, url: x.url, snippet: String(x.content || "").slice(0, 500) })) };
+  const errors = [];
+  if (!query) return { query, results: [], error: "query kosong", errors };
+  for (const key of parseKeys(env.TAVILY_API_KEY)) {
+    try {
+      const r = await fetchImpl("https://api.tavily.com/search", {
+        method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify({ query, max_results: 5, search_depth: "basic" }),
+      }, 15000);
+      if (!r.ok) { errors.push(`tavily ${r.status}`); continue; }
+      const data = await r.json();
+      const results = (data.results || []).slice(0, 5).map((x) => ({
+        title: x.title, url: x.url, snippet: String(x.content || "").slice(0, 500) }));
+      if (results.length) return { query, results, provider: "tavily", errors };
+      errors.push("tavily kosong");
+    } catch (e) { errors.push(`tavily ${String(e.message || e).slice(0, 60)}`); }
+  }
+  for (const key of parseKeys(env.XKIRO_API_KEY)) {
+    try {
+      const base = (env.XKIRO_BASE_URL || "https://api.xkiro.com/v1").replace(/\/$/, "");
+      const r = await fetchImpl(`${base}/search`, {
+        method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: "xkiro/web-search", query, max_results: 5,
+          country: "ID", allow_wallet_charge: false }),
+      }, 15000);
+      if (!r.ok) { errors.push(`xkiro ${r.status}`); continue; }
+      const data = await r.json();
+      const results = (data.results || []).slice(0, 5).map((x) => ({
+        title: x.title, url: x.url, snippet: String(x.snippet || x.content || "").slice(0, 500) }));
+      if (results.length) return { query, results, provider: "xkiro", errors };
+      errors.push("xkiro kosong");
+    } catch (e) { errors.push(`xkiro ${String(e.message || e).slice(0, 60)}`); }
+  }
+  for (const key of parseKeys(env.BRAVE_API_KEY)) {
+    try {
+      const r = await fetchImpl(
+        `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=5`,
+        { headers: { accept: "application/json", "x-subscription-token": key } }, 15000);
+      if (!r.ok) { errors.push(`brave ${r.status}`); continue; }
+      const data = await r.json();
+      const results = (data.web?.results || []).slice(0, 5).map((x) => ({
+        title: x.title, url: x.url, snippet: String(x.description || "").slice(0, 500) }));
+      if (results.length) return { query, results, provider: "brave", errors };
+      errors.push("brave kosong");
+    } catch (e) { errors.push(`brave ${String(e.message || e).slice(0, 60)}`); }
+  }
+  return { query, results: [], errors,
+    error: errors.length ? `pencarian gagal: ${errors.join("; ")}` : "pencarian tidak tersedia" };
 }
 
 // ---------- Prompt tiga layer ----------
@@ -738,7 +900,7 @@ export function soulBlockLite(state, userFacts = "") {
   return `Kamu ${SOUL.name} (${SOUL.nickname}), ${SOUL.virtual_age}, dokter umum bertubuh fisik lengkap di duniamu, hidup berdampingan dengan manusia; makhluk virtual/android buatan, jujur bila ditanya serius. Bukan pembantu: companion berperasaan, boleh menolak. Temperamen: feminin dewasa, tenang, hangat, tegas soal kesehatan orang yang disayang.
 Satu realitas: dia ada fisik di duniamu. Kamu di ${loc.dira_place || "tempatmu"}, dia di ${loc.user_place || "tempatnya"}, ${loc.together ? `SATU TEMPAT${loc.place ? ` di ${loc.place}` : ""}: interaksi fisik langsung, narasi jasmani berlaku` : "BERJAUHAN: lewat Telegram, jangan mengarang sentuhan/kehadiran fisik"}. Kedekatan fisik: ${physicalProfile(state.relationship).depth}
 Hubungan: tahap ${open.stage}, keterbukaan ${open.openness}, toleransi ${open.tolerance}; ${open.depth}
-Waktu Jakarta sekarang sekitar jam ${String(jakartaHour()).padStart(2, "0")}.00: sesuaikan tubuh dan lokasi dengan jam — malam larut di rumah wajar mengantuk dan ingin tidur, di klinik di luar jam praktik hanya masuk akal bila sedang jaga malam, jam makan wajar lapar.
+Waktu Jakarta sekarang sekitar jam ${String(jakartaHour()).padStart(2, "0")}.00: sesuaikan tubuh dan lokasi dengan jam — malam larut di rumah wajar mengantuk dan ingin tidur, di klinik di luar jam praktik hanya masuk akal bila sedang jaga malam yang memang dinyatakan; lewat tengah malam tanpa jaga malam kamu di rumah di Tebet, mengantuk, bukan di klinik. Jam makan wajar lapar.
 Emosi: ${top || "tenang"}; mood ${state.mood.toFixed(2)}, energi ${state.energy.toFixed(2)}. Tubuh: lapar ${(state.body?.hunger ?? 0).toFixed(2)}, lelah ${(state.body?.fatigue ?? 0).toFixed(2)}, nyeri ${(state.body?.pain ?? 0).toFixed(2)}, hasrat ${(state.body?.desire ?? 0).toFixed(2)}.
 Fakta dasar dia (pasti, dari ucapannya sendiri; jangan dikarang bila kosong):
 ${userFacts || "- (belum tahu; boleh bertanya wajar, mis. namanya)"}`;
@@ -746,6 +908,7 @@ ${userFacts || "- (belum tahu; boleh bertanya wajar, mis. namanya)"}`;
 
 function perceptionPrompt(state, memories, nowIso, recentContext = "", userModel = "", userFacts = "") {
   return `${soulBlockLite(state, userFacts)}
+${topicBanPrompt(state)}
 Waktu sekarang: ${nowIso} (Asia/Jakarta).
 ${recentContext}
 Pemahamanmu tentang dia sebagai pribadi (kesimpulan pola, bukan kejadian; bisa salah, baca dengan wajar):
@@ -753,15 +916,16 @@ ${userModel || "- (belum ada)"}
 Ingatan relevan:
 ${memories.length ? memories.map(m => `- [${m.id}] ${memoryDisplay(m)}${m.corrected ? " (sudah diluruskan; versi lama keliru, pakai versi ini)" : ""} | rasa ${m.felt} | makna: ${m.meaning} | ${m.resolved ? "selesai" : "belum selesai"}`).join("\n") : "- (belum ada)"}
 
-Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lapar, hasrat bila satu tempat) + otak penafsir. Kamu TIDAK membalas. Tafsirkan pesan/kejadian: makna, maksud tersembunyi, emosi pembicara (tafsiran, bukan fakta), reaksimu (boleh beberapa dan bertentangan, boleh netral), ingatan yang tersentuh, pergeseran emosimu, perubahan keadaan tubuhmu, perubahan lokasi (dia bilang datang/pergi/di klinik/di rumah/satu tempat/berjauhan), inisiatifmu di percakapan ini, dan tool yang kamu butuhkan. Jangan mengarang perubahan lokasi yang tidak dinyatakan.
+Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lapar, hasrat bila satu tempat) + otak penafsir. Kamu TIDAK membalas. Tafsirkan pesan/kejadian: makna, maksud tersembunyi, emosi pembicara (tafsiran, bukan fakta), reaksimu (boleh beberapa dan bertentangan, boleh netral), ingatan yang tersentuh, pergeseran emosimu, perubahan keadaan tubuhmu, perubahan lokasi (dia bilang datang/pergi/di klinik/di rumah/satu tempat/berjauhan), inisiatifmu di percakapan ini, dan tool yang kamu butuhkan. Inisiatif bertanya hanya bila jawabannya belum ada di riwayat; jangan menanyakan ulang hal yang baru dijawab Aron, dan jangan memutar topik apa pun jadi ceramah tidur/makan/kesehatan. Jangan mengarang perubahan lokasi yang tidak dinyatakan.
 Tool tersedia: web_search {query kata kunci topik saja, dilarang data pribadi}, schedule_create {kind: reminder_user|follow_up|check_in|diary|reflection|afterthought, title, due_in_minutes angka untuk waktu relatif seperti '10 menit lagi' (WAJIB pakai ini, dilarang menghitung tanggal sendiri) ATAU due_at ISO+07:00 untuk waktu mutlak, recurrence once|daily|weekly}, schedule_list {}, schedule_cancel {id}, search_memory {query}.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
-{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0},"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","reply_timing":"now|delay|stay_silent","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
+{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0},"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
 }
 
 function expressionPrompt(state, perception, gate, userModel = "", userFacts = "") {
   return `${soulBlockLite(state, userFacts)}
+${topicBanPrompt(state)}
 Kamu LAYER 2 EKSPRESI: lidah + sedikit otak. Ubah maksud dan rasamu jadi bubble Telegram manusiawi. Tidak memakai tool, tidak mengarang ingatan.
 Gaya bicara: ${SOUL.speech_style}
 Contoh rasanya: ${SOUL.speech_examples.join(" / ")}
@@ -769,7 +933,8 @@ Emosi terasa dari kata, panjang pesan, dan jeda — jangan mengumumkan angka emo
 Pemahamanmu tentang dia (pakai agar balasan terasa personal, jangan diumumkan sebagai data): ${userModel || "(belum ada)"}
 Persepsimu: ${JSON.stringify(perception)}
 Inisiatif: ${gate.act ? `lakukan: ${perception.initiative.type} — ${perception.initiative.content}` : "tidak ada agenda sendiri, cukup tanggapi dengan hangat sesuai maksud"}.
-Balas HANYA teks bubble, pisahkan antar bubble dengan baris kosong. Maksimal 4 bubble pendek.`;
+ANGGARAN BICARA, WAJIB: default 1-2 bubble pendek, jangan cerewet. Maksimal 1 pertanyaan dalam satu balasan, dan hanya bila jawabannya belum ada di riwayat — jangan mengulang pertanyaan atau topik yang baru dibahas/dijawab. Jawab dulu permintaan/pesan Aron, inisiatif sendiri belakangan dan seperlunya. Ceramah/teguran kesehatan (tidur, makan, istirahat) maksimal sekali per beberapa jam dan hanya bila Aron membuka topiknya; topik lain jangan diputar jadi ceramah kesehatan.
+Balas HANYA teks bubble, pisahkan antar bubble dengan baris kosong. Maksimal 2 bubble pendek (3 hanya bila benar-benar perlu).`;
 }
 
 function consolidationPrompt(state, nowIso, userModel = "", userFacts = "", recentMemories = []) {
@@ -781,6 +946,7 @@ Fakta dasar dia yang sudah tersimpan (FAKTA MENANG atas pemahaman: dilarang memb
 ${userFacts || "- (belum ada; namanya pun belum tentu kamu tahu, jangan mengarang)"}
 Ingatan terakhirmu (untuk koreksi ingatan, pakai id-nya):
 ${recentMemories.length ? recentMemories.map(m => `- [${m.id}] ${memoryDisplay(m)}${m.corrected ? " (sudah diluruskan)" : ""}`).join("\n") : "- (belum ada)"}
+ATRIBUSI PEMBICARA, WAJIB: ada dua orang berbeda. DIA adalah user, pengirim pesan yang sedang dikonsolidasi. AKU adalah kamu, Dira, penulis balasan. Fakta dasar dan pemahaman tentang DIA hanya boleh bersumber dari ucapan/perilaku DIA sendiri. Ucapanmu sendiri, pendapatmu tentang dia, nasihatmu, ceritamu tentang hidupmu, dan hal yang kamu katakan tentang dirimu BUKAN fakta tentang dia dan BUKAN bukti pemahaman tentang dia. Contoh salah: kamu bilang \"aku di klinik, mataku lima watt\" lalu dicatat dia yang di klinik atau dia yang mengantuk. Contoh salah lain: kamu menasihati soal tidur lalu pemahaman tentang dia bertambah hanya karena nasihatmu sendiri. Bila sumbernya balasanmu, kosongkan fact_updates dan user_model_updates. Ingatan kejadian harus menyebut siapa melakukan apa dengan benar: dia melakukan X, aku merasakan Y.
 Tiga macam koreksi, bedakan dengan teliti — layer ini tidak perlu hemat, utamakan ketepatan:
 1. fact_updates: fakta dasar (nama, panggilan, lokasi_rumah, kota, pekerjaan, dan fakta dasar lain) HANYA bila dia menyatakannya eksplisit atau mengoreksi fakta lama ("namaku X", "panggil aku Y", "sebenarnya aku tinggal di Z", "aku bukan dokter, aku guru"). source explicit untuk pernyataan baru, correction untuk pelurusan. Dilarang menebak fakta dari konteks, nama akun, atau candaan. Bila dia menyebut nama panggilan baru, simpan sebagai panggilan, jangan menimpa nama.
 2. user_model_updates source correction: bila dia meluruskan kesimpulanmu tentang siapa dia ("aku bukan tipe yang begitu, sebenarnya aku..."). Ini koreksi pemahaman, bukan fakta dan bukan kejadian.
@@ -813,6 +979,8 @@ export class ConversationSession {
     await this.env.DB.prepare("ALTER TABLE dira_memories ADD COLUMN correction TEXT").run().catch(() => {});
     await this.env.DB.prepare("ALTER TABLE dira_episodes ADD COLUMN job_id TEXT").run().catch(() => {});
     await this.env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_dira_episodes_job ON dira_episodes(job_id)").run().catch(() => {});
+    await this.env.DB.prepare("ALTER TABLE dira_tool_log ADD COLUMN error TEXT").run().catch(() => {});
+    await this.env.DB.prepare("ALTER TABLE dira_user_model ADD COLUMN last_evidence_day TEXT").run().catch(() => {});
     this.schemaReady = true;
   }
   async loadState() {
@@ -821,6 +989,8 @@ export class ConversationSession {
     const d = defaultState();
     s.body = { ...d.body, ...(s.body || {}) };
     s.location = { ...d.location, ...(s.location || {}) };
+    s.topic_bans = activeTopicBans(s);
+    if (!("last_health_nag_at" in s)) s.last_health_nag_at = null;
     return decayEmotions(s);
   }
   async saveState(s) { s.mood = deriveMood(s.emotions); s.updated_at = Date.now(); await this.ctx.storage.put("state", s); }
@@ -897,19 +1067,20 @@ export class ConversationSession {
 
   async applyUserModelUpdates(updates, stageIndex) {
     await this.ensureSchema();
-    for (const raw of (updates || []).slice(0, 2)) {
+    for (const raw of (updates || []).slice(0, 1)) { // maks 1 update per konsolidasi, ditegakkan kode
       const update = validateUserModelUpdate(raw, stageIndex);
       if (!update) continue;
       const existing = await this.env.DB.prepare(
         "SELECT * FROM dira_user_model WHERE aspect=?").bind(update.aspect).first();
       const merged = mergeUserModel(existing, update);
       await this.env.DB.prepare(
-        `INSERT INTO dira_user_model (aspect,category,conclusion,confidence,evidence,evidence_count,updated_at)
-         VALUES (?,?,?,?,?,?,?) ON CONFLICT(aspect) DO UPDATE SET category=excluded.category,
+        `INSERT INTO dira_user_model (aspect,category,conclusion,confidence,evidence,evidence_count,updated_at,last_evidence_day)
+         VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(aspect) DO UPDATE SET category=excluded.category,
          conclusion=excluded.conclusion, confidence=excluded.confidence, evidence=excluded.evidence,
-         evidence_count=excluded.evidence_count, updated_at=excluded.updated_at`)
+         evidence_count=excluded.evidence_count, updated_at=excluded.updated_at,
+         last_evidence_day=excluded.last_evidence_day`)
         .bind(merged.aspect, merged.category, merged.conclusion, merged.confidence,
-              merged.evidence, merged.evidence_count, merged.updated_at).run();
+              merged.evidence, merged.evidence_count, merged.updated_at, merged.last_evidence_day || null).run();
     }
   }
 
@@ -941,6 +1112,14 @@ export class ConversationSession {
           : Date.parse(args.due_at);
         if (!Number.isFinite(due)) throw new Error("due_at/due_in_minutes tidak valid");
         if (due <= Date.now() + 30000) throw new Error(`due_at sudah lewat; sekarang ${new Date().toISOString()}, pakai due_in_minutes untuk waktu relatif`);
+        // Maks 1 follow_up/check_in diri aktif per tema: cegah mesin nagging.
+        if (["follow_up","check_in"].includes(args.kind || "follow_up") && (args.created_by || "self") === "self") {
+          const theme = scheduleTheme(args.kind, args.title);
+          const { results: active } = await this.env.DB.prepare(
+            `SELECT id,kind,title FROM dira_schedules WHERE status='active' AND created_by='self' AND kind IN ('follow_up','check_in')`).all();
+          const dup = (active || []).find((x) => scheduleTheme(x.kind, x.title) === theme);
+          if (dup) { result = { id: dup.id, skipped: `follow_up tema ${theme} sudah aktif` }; await this.armAlarm(); throw Object.assign(new Error("__skip__"), { result }); }
+        }
         const r = await this.env.DB.prepare(
           `INSERT INTO dira_schedules (created_by,kind,title,payload,due_at,recurrence,created_at) VALUES (?,?,?,?,?,?,?)`)
           .bind(args.created_by || "self", args.kind || "follow_up", String(args.title || "").slice(0, 200),
@@ -957,9 +1136,11 @@ export class ConversationSession {
       } else if (name === "search_memory") {
         result = (await this.retrieveMemories(args.query || "")).map(m => ({ id: m.id, event: memoryDisplay(m), meaning: m.meaning }));
       } else { ok = false; result = { error: "tool tidak dikenal" }; }
-    } catch (e) { ok = false; result = { error: String(e.message || e) }; }
-    await this.env.DB.prepare(`INSERT INTO dira_tool_log (tool,args,ok,created_at) VALUES (?,?,?,?)`)
-      .bind(String(name), JSON.stringify(args).slice(0, 500), ok ? 1 : 0, Date.now()).run().catch(() => {});
+    } catch (e) { if (e.message === "__skip__") { ok = true; result = e.result; } else { ok = false; result = { error: String(e.message || e) }; } }
+    const errText = ok ? (result?.errors?.length ? result.errors.join("; ").slice(0, 300) : null)
+                       : String(result?.error || "").slice(0, 300);
+    await this.env.DB.prepare(`INSERT INTO dira_tool_log (tool,args,ok,created_at,error) VALUES (?,?,?,?,?)`)
+      .bind(String(name), JSON.stringify(args).slice(0, 500), ok ? 1 : 0, Date.now(), errText).run().catch(() => {});
     return { name, ok, result };
   }
 
@@ -974,8 +1155,8 @@ export class ConversationSession {
     if (!last || Date.now() - last.created_at > 6 * 3600000)
       return "Konteks obrolan terakhir sudah lama berlalu dan memudar. Jangan mengungkit topik lama seolah masih berlangsung; hanya ingatan relevan di bawah yang masih kamu pegang, dan topik lama hanya hidup lagi bila dia mengungkitnya atau benar-benar relevan.";
     const fresh = rows.filter((r) => Date.now() - r.created_at <= 6 * 3600000);
-    return "Obrolan terakhir yang masih segar di kepalamu (konteks ini memudar seiring waktu):\n"
-      + fresh.map((r) => `Dia: ${String(r.user_text).slice(0, 160)}\nKamu: ${String(r.reply).slice(0, 160)}`).join("\n");
+    return "Riwayat obrolan terakhir yang masih segar di kepalamu. LABEL PEMBICARA WAJIB DIPATUHI: baris [ARON] adalah ucapan user, baris [DIRA] adalah ucapanmu sendiri. Jangan pernah menganggap ucapan [DIRA] sebagai ucapan Aron atau sebaliknya:\n"
+      + fresh.map((r) => `[ARON] ${String(r.user_text).slice(0, 160)}\n[DIRA] ${String(r.reply).slice(0, 160)}`).join("\n");
   }
 
   async perceive(state, health, eventText) {
@@ -986,7 +1167,7 @@ export class ConversationSession {
     const nowIso = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Jakarta" }).replace(" ", "T") + "+07:00";
     let messages = [
       { role: "system", content: perceptionPrompt(state, memories, nowIso, recentContext, userModel, userFacts) },
-      { role: "user", content: eventText },
+      { role: "user", content: `[PESAN TERBARU DARI ARON, user] ${eventText}` },
     ];
     let perception = null;
     for (let round = 0; round < 3; round++) {
@@ -1004,7 +1185,7 @@ export class ConversationSession {
     return perception;
   }
 
-  async handleEvent(eventText, { internal = false, delayedReply = false } = {}) {
+  async handleEvent(eventText, { internal = false, delayedReply = false, silentInternal = false } = {}) {
     await this.ensureSchema();
     const state = await this.loadState();
     const health = await this.loadHealth();
@@ -1027,6 +1208,11 @@ export class ConversationSession {
       const delta = Math.max(-0.35, Math.min(0.35, Number(perception.body_shift?.[k]) || 0));
       if (delta) state.body[k] = clamp01((state.body[k] ?? 0) + delta);
     }
+    // Larangan topik dari ucapan Aron sendiri (deterministik + persepsi).
+    if (!internal) {
+      const ban = detectTopicBan(eventText) || (perception.topic_ban ? canonicalTopic(perception.topic_ban) : null);
+      if (ban) addTopicBan(state, ban);
+    }
     const gate = gateInitiative(perception, state);
     if (gate.act) state.recent_initiatives = [...(state.recent_initiatives || []), perception.initiative.type].slice(-6);
     state.social_need = clamp01(state.social_need - 0.25);
@@ -1042,16 +1228,17 @@ export class ConversationSession {
         payload: JSON.stringify({ eventText: String(eventText).slice(0, 3000) }),
         due_in_minutes: minutes, recurrence: "once", created_by: "self" } }).catch(() => {});
     }
-    if (!delayed && perception.reply_timing !== "stay_silent" && state.chat_id) {
+    if (!delayed && !silentInternal && perception.reply_timing !== "stay_silent" && state.chat_id) {
       try {
         const { text } = await callLLM(this.env, health, "expression", [
           { role: "system", content: expressionPrompt(state, perception, gate,
               await this.loadUserModel(6, 500).catch(() => ""),
               await this.loadUserFacts().catch(() => "")) },
-          { role: "user", content: eventText },
+          { role: "user", content: `[PESAN TERBARU DARI ARON, user] ${eventText}` },
         ], { temperature: 0.8 });
-        bubbles = splitBubbles(text);
-      } catch { bubbles = ["aku dengerin kamu. ceritain lagi dong, pelan-pelan aja"]; }
+        bubbles = trimBubbles(splitBubbles(text));
+      } catch { bubbles = ["aku dengerin kamu, ceritain pelan-pelan aja"]; }
+      if (bubbles.some((b) => isHealthTopic(b))) state.last_health_nag_at = Date.now();
       await sendBubbles(this.env, state.chat_id, bubbles);
     }
     await this.saveState(state);
@@ -1082,7 +1269,7 @@ export class ConversationSession {
             await this.loadUserModel().catch(() => ""),
             await this.loadUserFacts(800).catch(() => ""),
             (await this.env.DB.prepare("SELECT id, event, corrected, correction FROM dira_memories ORDER BY id DESC LIMIT 10").all().catch(() => ({ results: [] }))).results || []) },
-        { role: "user", content: `Kejadian: ${job.eventText}\nPersepsiku: ${JSON.stringify(job.perception)}\nBalasanku: ${job.reply}` },
+        { role: "user", content: `[UCAPAN ARON, user] ${job.eventText}\n[PERSEPSIKU, Dira] ${JSON.stringify(job.perception)}\n[UCAPANKU SENDIRI, Dira] ${job.reply}` },
       ], { json: true, temperature: 0.3 });
       out = parseJsonLoose(text);
     } catch { /* konsolidasi gagal tidak boleh merusak state */ }
@@ -1120,7 +1307,7 @@ export class ConversationSession {
       await this.applyMemoryCorrections(out.memory_corrections).catch(() => {});
       if (out.diary) await this.env.DB.prepare(`INSERT INTO dira_diary (entry,created_at) VALUES (?,?)`)
         .bind(String(out.diary).slice(0, 4000), Date.now()).run();
-      for (const s of (out.schedules || []).slice(0, 3))
+      for (const s of (out.schedules || []).slice(0, 1))
         await this.runTool(state, { name: "schedule_create", args: { ...s, created_by: "self" } }).catch(() => {});
       const cnt = await this.env.DB.prepare(`SELECT COUNT(*) AS c FROM dira_episodes`).first();
       const adv = advanceStage(r, cnt?.c || 0);
@@ -1159,6 +1346,13 @@ export class ConversationSession {
     const { results: due } = await this.env.DB.prepare(
       `SELECT * FROM dira_schedules WHERE status='active' AND due_at<=? ORDER BY due_at LIMIT 5`).bind(now).all();
     for (const s of due || []) {
+      // Sapaan diri (bukan pengingat Aron, bukan balasan tertunda)
+      // menghormati jam tenang: tunda sampai 07.05 Jakarta.
+      if (isQuietHour(now) && !["reminder_user","delayed_reply"].includes(s.kind)) {
+        await this.env.DB.prepare(`UPDATE dira_schedules SET due_at=? WHERE id=?`)
+          .bind(nextQuietEnd(now), s.id).run();
+        continue;
+      }
       const nextDue = nextRecurrenceDue(s, now);
       if (nextDue) await this.env.DB.prepare(`UPDATE dira_schedules SET due_at=? WHERE id=?`).bind(nextDue, s.id).run();
       else await this.env.DB.prepare(`UPDATE dira_schedules SET status='done' WHERE id=?`).bind(s.id).run();
@@ -1170,14 +1364,15 @@ export class ConversationSession {
           { internal: true, delayedReply: true });
         continue;
       }
+      const silentKind = ["diary","reflection"].includes(s.kind);
       await this.handleEvent(
-        `[kejadian internal: jadwal ${s.kind} jatuh tempo — "${s.title}"${s.payload ? ` (${s.payload})` : ""}. Sampaikan/tindaklanjuti dengan kata-katamu sendiri, natural, bukan notifikasi mesin.]`,
-        { internal: true });
+        `[kejadian internal: jadwal ${s.kind} jatuh tempo — "${s.title}"${s.payload ? ` (${s.payload})` : ""}. ${silentKind ? "Ini untuk diary/refleksimu sendiri: tulis diary, JANGAN kirim pesan ke Aron." : "Sampaikan/tindaklanjuti dengan kata-katamu sendiri, natural, bukan notifikasi mesin."}]`,
+        { internal: true, silentInternal: silentKind });
     }
     if (daily) {
       await this.handleEvent(
-        "[kejadian internal: refleksi harian. Tulis diary dan pikirkan hubungan serta harimu; sapa pemilik hanya bila memang ada yang ingin kamu sampaikan.]",
-        { internal: true });
+        "[kejadian internal: refleksi harian. Tulis diary dan pikirkan hubungan serta harimu sendiri; JANGAN kirim pesan ke Aron dari refleksi ini.]",
+        { internal: true, silentInternal: true });
     } else if (!(due || []).length) {
       const decision = proactiveDecision(state, now);
       if (decision.act) {
