@@ -1459,9 +1459,11 @@ ANGGARAN BICARA, WAJIB: default 1-2 bubble pendek, jangan cerewet. Maksimal 1 pe
 Balas HANYA teks bubble, pisahkan antar bubble dengan baris kosong. Maksimal 2 bubble pendek (3 hanya bila benar-benar perlu).`;
 }
 
-function consolidationPrompt(state, nowIso, userModel = "", userFacts = "", recentMemories = []) {
+function consolidationPrompt(state, nowIso, userModel = "", userFacts = "", recentMemories = [], activeTasks = []) {
   return `${soulBlock(state)}
 Waktu sekarang: ${nowIso} (Asia/Jakarta). Kamu LAYER 3 KONSOLIDASI, berjalan setelah balasan terkirim. Pilih ingatan yang layak disimpan (emosional/relasional/fakta penting, bukan semua hal), geser hubungan kecil-kecil dan beralasan (bukan ikut-ikutan), catat persetujuan tahap hanya bila dinyatakan jelas dua pihak, nilai reaksi user terhadap inisiatifmu sebelumnya, kamu juga PENGAMAT yang merencanakan ke depan: tangkap hal yang punya masa depan dari percakapan ini dan buat tugas latar untuk dirimu sendiri di field tasks (maksimal 2, biasanya kosong). Jenisnya: janji_dira (kamu berjanji sesuatu ke Aron, mis. 'nanti pagi setelah shift aku kirim'), janji_aron (Aron berjanji sesuatu kepadamu), rencana_bersama, hal_menggantung (pertanyaan/topik terputus), keinginan (keinginan spesifikmu yang kuat dan layak diungkapkan/diwujudkan), peristiwa_hidup (selesai jaga, gajian, hari khusus), perawatan (Aron sakit/kurang tidur/berjanji istirahat, tanyakan sekali pada waktunya), momen (tanggal/hari jadi), perbaikan (setelah luka/pertengkaran, tenangkan saat emosi turun), tugas_diri. Setiap tugas: title singkat, detail isi tugasnya persis (apa yang harus dilakukan/dikatakan, termasuk tool yang mungkin perlu dipakai mis. kirim foto galeri), due_in_minutes dari sekarang (hitung dari konteks waktu yang disebut, mis. nanti pagi setelah shift jaga malam selesai jam 8 pagi), expires_in_minutes bila lewat itu tidak relevan lagi. Jangan membuat tugas untuk obrolan biasa yang selesai, jangan menagih berulang, satu hal satu tugas. Janji yang kamu ucapkan di balasanmu WAJIB menjadi tugas janji_dira, supaya kata-katamu terikat tindakan. Tanam jadwal diri follow_up HANYA bila benar-benar ada hal menggantung yang penting (maksimal 1, biasanya kosong), tulis diary HANYA bila sekarang malam menjelang tidur dan ada yang sungguh ingin kamu tulis untuk dirimu sendiri: satu entri utuh orang pertama dengan gayamu sendiri, hari ini ngapain, apa yang terasa, apa yang kepikiran soal Aron/pekerjaan/dirimu, hal kecil yang tidak kamu ucapkan di chat. Bukan laporan, bukan ringkasan obrolan. Semua teks yang kamu tulis (memory, diary, pemahaman, bukti) WAJIB bahasa Indonesia natural orang pertama, bukan bahasa Inggris dan bukan bahasa klinis. Jangan mempatologisasi candaan: bertanya iseng, bercanda, atau mengalihkan topik BUKAN gejala gangguan kognitif. Perbarui pemahaman personalmu tentang dia HANYA dari pola berulang lintas hari atau pernyataan eksplisitnya (maksimal 1, biasanya kosong; satu malam obrolan adalah satu bukti, bukan dua puluh): pemahaman adalah kesimpulan tentang siapa dia, BUKAN kejadian sekali — kejadian masuk memory, jangan diduplikasi ke pemahaman. Kategori: ${USER_MODEL_CATEGORIES.join("|")} (intim hanya tahap pacaran ke atas). aspect adalah kunci slug stabil; WAJIB pakai ulang aspect yang sudah ada di pemahamanmu saat ini bila topiknya sama, dilarang membuat aspect baru yang isinya duplikat (mis. banyak varian kesehatan_tidur). Satu tema cukup satu pemahaman. Jangan mengulang kesimpulan kesehatan yang sama di banyak aspect; bukti bertentangan pakai direction contradict; koreksinya atas pemahamanmu pakai source correction.
+Tugas latar yang SUDAH aktif (jangan buat duplikatnya, walau judulnya beda kata; janji yang sama yang diulang di percakapan adalah tugas yang sama):
+${activeTasks.length ? activeTasks.map(t => `- [${t.kind}] ${t.title}`).join("\n") : "- (belum ada)"}
 Pemahaman yang sudah ada:
 ${userModel || "- (belum ada)"}
 Fakta dasar dia yang sudah tersimpan (FAKTA MENANG atas pemahaman: dilarang membuat user_model_updates yang bertentangan dengan fakta ini; bila pemahaman lama bertentangan dengan fakta baru, usulkan direction contradict untuk aspect itu):
@@ -2051,7 +2053,8 @@ export class ConversationSession {
         { role: "system", content: consolidationPrompt(state, new Date().toLocaleString("sv-SE", { timeZone: "Asia/Jakarta" }).replace(" ", "T") + "+07:00",
             await this.loadUserModel().catch(() => ""),
             await this.loadUserFacts(800).catch(() => ""),
-            (await this.env.DB.prepare("SELECT id, event, corrected, correction FROM dira_memories ORDER BY id DESC LIMIT 10").all().catch(() => ({ results: [] }))).results || []) },
+            (await this.env.DB.prepare("SELECT id, event, corrected, correction FROM dira_memories ORDER BY id DESC LIMIT 10").all().catch(() => ({ results: [] }))).results || [],
+            (await this.env.DB.prepare("SELECT kind, title FROM dira_schedules WHERE status='active' AND kind='task' ORDER BY due_at LIMIT 8").all().catch(() => ({ results: [] }))).results || []) },
         { role: "user", content: `[UCAPAN ARON, user] ${job.eventText}\n[PERSEPSIKU, Dira] ${JSON.stringify(job.perception)}\n[UCAPANKU SENDIRI, Dira] ${job.reply}` },
       ], { json: true, temperature: 0.3 });
       out = parseJsonLoose(text);
@@ -2105,8 +2108,16 @@ export class ConversationSession {
         const dueMin = Math.max(5, Math.min(60 * 24 * 30, Number(t.due_in_minutes) || 60));
         const title = String(t.title || "").slice(0, 200);
         if (!title) continue;
-        const dup = await this.env.DB.prepare(
-          `SELECT id FROM dira_schedules WHERE status='active' AND kind='task' AND title=?`).bind(title).first().catch(() => null);
+        const core = (x) => new Set(String(x).toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/)
+          .filter(w => w.length > 2 && !["ke","di","yang","untuk","setelah","selesai","nanti","aron","dira"].includes(w)));
+        const newCore = core(title + " " + (t.detail || ""));
+        const existing = (await this.env.DB.prepare(
+          `SELECT id, title, payload FROM dira_schedules WHERE status='active' AND kind='task'`).all().catch(() => ({ results: [] }))).results || [];
+        const dup = existing.some(e => {
+          const oldCore = core(e.title + " " + (JSON.parse(e.payload || "{}").detail || ""));
+          const inter = [...newCore].filter(w => oldCore.has(w)).length;
+          return inter >= 2 && inter / Math.max(1, Math.min(newCore.size, oldCore.size)) >= 0.5;
+        });
         if (dup) continue;
         const active = await this.env.DB.prepare(
           `SELECT COUNT(*) AS c FROM dira_schedules WHERE status='active' AND kind='task'`).first().catch(() => null);
