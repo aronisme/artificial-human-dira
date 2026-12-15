@@ -33,11 +33,6 @@ database_id = "694ac261-34ed-4ee7-a2cb-ed744354d648"
 binding = "MEMORY_QUEUE"
 queue = "companion-memory"
 
-[[queues.consumers]]
-queue = "companion-memory"
-max_batch_size = 10
-max_batch_timeout = 5
-max_retries = 3
 
 [[vectorize]]
 binding = "VECTORIZE"
