@@ -18,11 +18,8 @@ crons = ["0 2 * * *"]
 name = "CONVERSATION_SESSIONS"
 class_name = "ConversationSession"
 
-# Hanya untuk instalasi baru. Worker lama sudah punya migration_tag v1
-# untuk class yang sama, jadi replace kode tidak butuh migration baru.
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["ConversationSession"]
+# Worker live sudah punya migration_tag v3 untuk class yang sama.
+# Jangan deklarasikan migration baru di sini, deploy akan gagal code 10074.
 
 [[d1_databases]]
 binding = "DB"
