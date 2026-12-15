@@ -861,17 +861,17 @@ export function proactiveDecision(state, now = Date.now(), opts = {}) {
 // ---------- LLM pool ----------
 const PROVIDER_MODELS = {
   gemini:     { perception: "gemini-2.5-flash", expression: "gemini-2.5-flash", consolidation: "gemini-2.5-flash-lite" },
-  groq:       { perception: "llama-3.3-70b-versatile", expression: "llama-3.3-70b-versatile", consolidation: "llama-3.1-8b-instant" },
+  groq:       { perception: "openai/gpt-oss-120b", expression: "openai/gpt-oss-120b", consolidation: "openai/gpt-oss-20b" },
   mistral:    { perception: "mistral-small-latest", expression: "mistral-small-latest", consolidation: "ministral-8b-latest" },
   openrouter: { perception: "openrouter/auto", expression: "openrouter/auto", consolidation: "openrouter/auto" },
   xkiro:      { perception: "qwen/qwen3.7-plus:free", expression: "qwen/qwen3.7-flash:free", consolidation: "deepseek/deepseek-v4.1-flash-free" }, // hanya model access_tier free xKiro
-  workersai:  { perception: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", expression: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", consolidation: "@cf/meta/llama-3.1-8b-instruct" },
+  workersai:  { perception: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", expression: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", consolidation: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
 };
 // Urutan kandidat per layer: penalaran (1), bahasa natural (2), murah/cepat (3).
 const LAYER_ORDER = {
-  perception: ["gemini", "groq", "mistral", "openrouter", "xkiro", "workersai"],
+  perception: ["groq", "gemini", "mistral", "openrouter", "xkiro", "workersai"],
   expression: ["gemini", "mistral", "groq", "openrouter", "xkiro", "workersai"],
-  consolidation: ["groq", "gemini", "mistral", "workersai", "openrouter", "xkiro"],
+  consolidation: ["gemini", "groq", "mistral", "workersai", "openrouter", "xkiro"],
 };
 
 export function buildPool(env) {
