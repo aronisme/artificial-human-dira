@@ -1,7 +1,8 @@
-# Contoh konfigurasi — deploy pengganti companion-engine.
-# Nama Worker SAMA dengan yang lama supaya secret & bindings lama dipertahankan.
-# ID database/namespace di bawah placeholder: saat deploy via API, pakai
-# bindings metadata yang sudah ada (lihat README). Jangan commit secret asli.
+# Konfigurasi live Dira (Worker companion-engine) untuk auto deploy
+# Cloudflare Workers Builds dari repo GitHub: root directory "cloudflare",
+# branch produksi "main", build command "npm test",
+# deploy command "npx wrangler deploy". Binding di bawah diverifikasi
+# sama persis dengan Worker live pada 2026-12-15. Jangan commit secret asli.
 name = "companion-engine"
 main = "src/worker.js"
 compatibility_date = "2026-11-20"
@@ -54,7 +55,9 @@ ENVIRONMENT = "production"
 # XKIRO_BASE_URL = "https://.../v1"
 # XKIRO_MODEL = "..."
 
-# Secrets (sudah ada di Worker lama, JANGAN ditulis di sini):
+# Secrets (sudah terpasang di Worker live, JANGAN ditulis di sini;
+# wrangler deploy mempertahankan secret yang ada):
 # ADMIN_AUTH_SECRET, ADMIN_TELEGRAM_USER_IDS, GEMINI_KEYS, GROQ_KEYS,
-# MISTRAL_KEYS, OPENROUTER_API_KEY, TAVILY_API_KEY, TELEGRAM_BOT_TOKEN,
-# TELEGRAM_WEBHOOK_SECRET, XKIRO_API_KEY
+# HG, HG2, MISTRAL_KEYS, OPENROUTER_API_KEY, TAVILY_API_KEY,
+# TAVILY_API_KEY2, TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET,
+# XKIRO_API_KEY

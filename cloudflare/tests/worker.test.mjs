@@ -12,6 +12,9 @@ import {
   deriveMood, stableHash, jobIdFor, nextRecurrenceDue, computeDelayMinutes,
   trimBubbles, detectTopicBan, addTopicBan, topicIsBanned, healthNagAllowed,
   canonicalAspect, scheduleTheme, nextQuietEnd, webSearch,
+  buildDayPlan, ensureDayPlan, currentActivity, jakartaParts, jakartaDateAdd,
+  isUrgentMessage, shouldWakeForMessage, wakeUp, activityPrompt,
+  normalizePhotoPrivacy, photoPrivacyAllowed, parseKirimCommand,
 } from "../src/worker.js";
 
 test("parseKeys: JSON array, koma, newline", () => {
@@ -55,7 +58,7 @@ test("hubungan tidak melompat, romantis butuh persetujuan", () => {
               affection_bond: 1, commitment: 1, respect: 1 };
   const adv = advanceStage({ ...r }, 5000);
   assert.equal(adv.relationship.status, "teman"); // satu tahap saja
-  const romantic = { ...r, stage_index: 3, status: "sahabat" };
+  const romantic = { ...r, stage_index: 4, status: "pendekatan" };
   assert.equal(evaluateStage(romantic, 5000).ready, false);
   assert.equal(evaluateStage({ ...romantic, consent_user: true, consent_self: true }, 5000).ready, true);
   assert.equal(evaluateStage({ ...r, unresolved_hurt: 0.9 }, 5000).ready, false);
@@ -74,15 +77,22 @@ test("rem inisiatif: serius menahan, santai lolos, pengulangan diredam", () => {
   assert.equal(gateInitiative(repeat, s).act, false);
 });
 
-test("jam tenang dan rem proaktif", () => {
-  // 2026-12-12T17:00Z = 00:00 WIB -> jam tenang; 03:00Z = 10:00 WIB -> tidak.
-  assert.equal(isQuietHour(Date.UTC(2026, 11, 12, 17)), true);
+test("jam tenang mengikuti jam tidur Dira dan rem proaktif", () => {
+  // Jam tenang ~01.00-07.00 Jakarta: 19:00Z = 02:00 WIB tenang;
+  // 17:00Z = 00:00 WIB belum (dia masih santai/ngobrol); 03:00Z = 10:00 tidak.
+  assert.equal(isQuietHour(Date.UTC(2026, 11, 12, 19)), true);
+  assert.equal(isQuietHour(Date.UTC(2026, 11, 12, 17)), false);
   assert.equal(isQuietHour(Date.UTC(2026, 11, 12, 3)), false);
   const s = defaultState();
   s.social_need = 1; s.emotions.affection = 1; s.last_user_at = Date.UTC(2026, 11, 11, 3);
-  assert.equal(proactiveDecision(s, Date.UTC(2026, 11, 12, 3)).act, true);
-  s.proactive = { day: "2026-12-12", count: 3, last_at: null };
-  assert.equal(proactiveDecision(s, Date.UTC(2026, 11, 12, 3)).act, false);
+  const evening = Date.UTC(2026, 11, 12, 13); // 20:00 WIB, santai
+  assert.equal(proactiveDecision(s, evening).act, true);
+  s.proactive = { day: jakartaParts(evening).date, count: 3, last_at: null };
+  assert.equal(proactiveDecision(s, evening).act, false);
+  // Saat praktik dan saat tidur tidak menyapa duluan.
+  assert.equal(proactiveDecision(defaultState(), Date.UTC(2026, 11, 14, 3)).act, false); // Senin 10:00 praktik
+  const sleepy = defaultState(); sleepy.social_need = 1; sleepy.emotions.affection = 1;
+  assert.equal(proactiveDecision(sleepy, Date.UTC(2026, 11, 13, 19, 30)).act, false); // 02:30 tidur
 });
 
 test("pool dibangun dari secret plural", () => {
@@ -297,8 +307,9 @@ test("delay balasan: maks 10 menit jam berapa pun, termasuk jam tenang", () => {
   const night = Date.parse("2026-12-13T17:00:00Z"); // 00.00 Jakarta
   assert.ok(computeDelayMinutes({ energy: 0.2 }, night) <= 10);
   assert.ok(computeDelayMinutes({ energy: 0.9 }, night) <= 10);
-  // Sapaan diri tetap ditunda sampai pagi.
-  assert.ok(nextQuietEnd(night) > night + 6 * 3600000);
+  // Sapaan diri di jam tidur ditunda sampai dia bangun pagi.
+  const deepNight = Date.parse("2026-12-13T19:00:00Z"); // 02.00 Jakarta
+  assert.ok(nextQuietEnd(deepNight) > deepNight + 4 * 3600000);
 });
 
 test("anggaran bicara: maks 3 bubble, maks 1 pertanyaan, duplikat dibuang", () => {
@@ -353,4 +364,165 @@ test("webSearch failover Tavily 432 ke xKiro gratis, error tercatat", async () =
   assert.deepEqual(r.errors, ["tavily 432"]);
   const gagal = await webSearch({ TAVILY_API_KEY: "t1" }, "berita", fakeFetch);
   assert.match(gagal.error, /tavily 432/);
+});
+
+test("sirkadian: day_plan deterministik per hari, beda antar hari, tidur ~01.00", () => {
+  const a = buildDayPlan("2026-12-14"); // Senin
+  const b = buildDayPlan("2026-12-14");
+  assert.deepEqual(a.segments, b.segments);
+  assert.ok(a.wake_at >= 6.5 * 60 && a.wake_at <= 7.5 * 60);
+  assert.ok(a.sleep_at >= 1440 + 30 && a.sleep_at <= 1440 + 90);
+  const wakes = new Set();
+  for (let i = 0; i < 14; i++) wakes.add(buildDayPlan(jakartaDateAdd("2026-12-14", i)).wake_at);
+  assert.ok(wakes.size > 3); // random dikit antar hari
+  // Segmen rapat tanpa celah besar.
+  let cur = 0;
+  for (const seg of a.segments) { assert.ok(seg.start <= cur + 1, `celah di ${seg.start}`); cur = Math.max(cur, seg.end); }
+});
+
+test("sirkadian: Sabtu setengah hari, Minggu libur, jaga malam Selasa/Jumat", () => {
+  const tue = buildDayPlan("2026-12-15");
+  assert.equal(tue.night_shift, true);
+  assert.ok(tue.segments.some((x) => x.kind === "jaga" && x.start === 20 * 60));
+  const wed = buildDayPlan("2026-12-16");
+  assert.equal(wed.post_shift, true);
+  assert.ok(wed.wake_at >= 11.5 * 60); // tidur pagi pasca jaga
+  const sun = buildDayPlan("2026-12-20");
+  assert.ok(!sun.segments.some((x) => x.kind === "praktik"));
+  const sat = buildDayPlan("2026-12-26"); // Sabtu pasca jaga Jumat
+  assert.equal(sat.post_shift, true);
+});
+
+test("sirkadian: hari khusus berpeluang kecil dan tidak beruntun", () => {
+  let specials = 0;
+  for (let i = 0; i < 365; i++)
+    if (buildDayPlan(jakartaDateAdd("2027-01-01", i)).special) specials++;
+  assert.ok(specials > 20 && specials < 110, `specials=${specials}`);
+  const s = defaultState();
+  let prevSpecial = false;
+  for (let i = 0; i < 60; i++) {
+    const noon = Date.parse(`${jakartaDateAdd("2027-03-01", i)}T05:00:00Z`);
+    ensureDayPlan(s, noon);
+    assert.ok(!(prevSpecial && s.day_plan.special), "hari khusus beruntun");
+    prevSpecial = !!s.day_plan.special;
+  }
+});
+
+test("currentActivity: tidur dini hari, praktik pagi, together menang", () => {
+  const sleep = currentActivity(defaultState(), Date.parse("2026-12-13T19:30:00Z")); // Senin 02.30
+  assert.equal(sleep.sleeping, true);
+  assert.match(sleep.place, /Tebet/);
+  assert.ok(sleep.next_at > Date.parse("2026-12-13T19:30:00Z"));
+  const work = currentActivity(defaultState(), Date.parse("2026-12-14T03:00:00Z")); // Senin 10.00
+  assert.equal(work.working, true);
+  assert.match(work.place, /Klinik/);
+  const s = defaultState();
+  s.location.together = true; s.location.place = "klinik";
+  const together = currentActivity(s, Date.parse("2026-12-13T19:30:00Z"));
+  assert.equal(together.sleeping, false);
+  assert.equal(together.together, true);
+  assert.match(activityPrompt(defaultState(), Date.parse("2026-12-14T03:00:00Z")), /praktik/);
+});
+
+test("mimpi: sesekali saja, sekitar seperempat malam", () => {
+  let dreams = 0;
+  for (let i = 0; i < 365; i++)
+    if (buildDayPlan(jakartaDateAdd("2027-01-01", i)).dream.planned) dreams++;
+  assert.ok(dreams > 55 && dreams < 140, `dreams=${dreams}`);
+});
+
+test("tidur: chat biasa ditahan, urgen/beruntun membangunkan, tahap dekat lebih ringan", () => {
+  const s = defaultState();
+  assert.equal(isUrgentMessage("tolong, aku kecelakaan"), true);
+  assert.equal(isUrgentMessage("halo, lagi apa"), false);
+  assert.equal(shouldWakeForMessage(s, "halo", 1).wake, false);
+  assert.equal(shouldWakeForMessage(s, "halo", 3).wake, true);
+  assert.equal(shouldWakeForMessage(s, "darurat ini", 1).wake, true);
+  s.relationship.stage_index = 6;
+  assert.equal(shouldWakeForMessage(s, "halo", 2).wake, true);
+});
+
+test("bangunkan: groggy, tercatat, berulang tanpa penting membuatnya kesal", () => {
+  const s = defaultState();
+  const t = Date.parse("2026-12-13T19:30:00Z"); // 02.30, tidur
+  const first = wakeUp(s, t);
+  assert.equal(first.woken, true);
+  assert.equal(first.annoyed, false);
+  assert.equal(s.woken_at, t);
+  assert.equal(currentActivity(s, t + 60000).groggy, true);
+  // Sudah bangun: bangunkan lagi tidak mengganggu.
+  assert.equal(wakeUp(s, t + 5 * 60000).alreadyAwake, true);
+  // Tidur lagi lalu dibangunkan berulang dalam 2 jam: kesal.
+  s.awake_override_until = null;
+  const angerBefore = s.emotions.anger;
+  const second = wakeUp(s, t + 30 * 60000);
+  assert.equal(second.woken, true);
+  assert.equal(second.annoyed, true);
+  assert.ok(s.emotions.anger > angerBefore);
+  // Urgen tidak membuatnya kesal.
+  const s2 = defaultState();
+  wakeUp(s2, t, { important: true });
+  s2.awake_override_until = null;
+  assert.equal(wakeUp(s2, t + 30 * 60000, { important: true }).annoyed, false);
+});
+
+test("command hidup dan bangunkan terdaftar di menu", () => {
+  const cmds = TELEGRAM_COMMANDS.map((c) => c.command);
+  assert.ok(cmds.includes("hidup"));
+  assert.ok(cmds.includes("bangunkan"));
+});
+
+test("privasi foto mengikuti tahap, sama untuk galeri dan selfie baru", () => {
+  // Tahap: 0 kenalan, 3 sahabat, 5 pacaran, 8 istri virtual.
+  assert.equal(photoPrivacyAllowed("biasa", 0), true);
+  assert.equal(photoPrivacyAllowed("cute", 0), true);
+  assert.equal(photoPrivacyAllowed("sexy", 2), false);
+  assert.equal(photoPrivacyAllowed("sexy", 3), true);
+  assert.equal(photoPrivacyAllowed("vulgar", 3), false);
+  assert.equal(photoPrivacyAllowed("vulgar", 5), true);
+  assert.equal(photoPrivacyAllowed("sangat_private", 7), false);
+  assert.equal(photoPrivacyAllowed("sangat_private", 8), true);
+  // Label tak dikenal jatuh ke biasa, bukan lolos sebagai tingkat baru.
+  assert.equal(normalizePhotoPrivacy("aneh"), "biasa");
+  assert.equal(normalizePhotoPrivacy(undefined), "biasa");
+});
+
+test("parseKirimCommand: format singkat terbaca utuh, ambigu ditolak", () => {
+  assert.deepEqual(parseKirimCommand("/kirim 340rb"), { amount: 340000, note: "" });
+  assert.deepEqual(parseKirimCommand("/kirim 2jt buat jajan"), { amount: 2000000, note: "buat jajan" });
+  assert.deepEqual(parseKirimCommand("/kirim 2 juta"), { amount: 2000000, note: "" });
+  assert.deepEqual(parseKirimCommand("/kirim 500 ribu"), { amount: 500000, note: "" });
+  // Desimal koma/titik dengan satuan: bukan Rp1, bukan Rp15 juta.
+  assert.equal(parseKirimCommand("/kirim 1,5jt").amount, 1500000);
+  assert.equal(parseKirimCommand("/kirim 1.5jt").amount, 1500000);
+  assert.equal(parseKirimCommand("/kirim 2,5 juta buat jajan").amount, 2500000);
+  // Ribuan titik tanpa satuan tetap jalan.
+  assert.equal(parseKirimCommand("/kirim 1.500.000").amount, 1500000);
+  assert.equal(parseKirimCommand("/kirim 500.000").amount, 500000);
+  assert.equal(parseKirimCommand("/kirim 1500000").amount, 1500000);
+  // Gabungan satuan.
+  assert.equal(parseKirimCommand("/kirim 2jt500rb").amount, 2500000);
+  // Ambigu/rusak ditolak, tidak ditebak separuh.
+  assert.equal(parseKirimCommand("/kirim 1,5"), null);
+  assert.equal(parseKirimCommand("/kirim 1.5"), null);
+  assert.equal(parseKirimCommand("/kirim abc"), null);
+  assert.equal(parseKirimCommand("/kirim 2jt 500"), null);
+  assert.equal(parseKirimCommand("buat jajan /kirim 2jt"), null);
+});
+
+test("sideEffectAlreadyDone: tindakan luar tidak diulang setelah interupsi", async () => {
+  const { sideEffectAlreadyDone } = await import("../src/worker.js");
+  const prior = [
+    { tool: "send_gallery_photo", result: { ok: true, result: { sent: true } } },
+    { tool: "transfer_money", result: { ok: true, result: { ok: true } } },
+  ];
+  assert.equal(sideEffectAlreadyDone(prior, { name: "send_gallery_photo" }), true);
+  assert.equal(sideEffectAlreadyDone(prior, { name: "transfer_money" }), true);
+  assert.equal(sideEffectAlreadyDone(prior, { name: "send_selfie" }), false);
+  // Tool baca boleh jalan lagi, bukan efek samping.
+  assert.equal(sideEffectAlreadyDone(prior, { name: "gallery_list" }), false);
+  assert.equal(sideEffectAlreadyDone([], { name: "send_gallery_photo" }), false);
+  // Tindakan yang gagal tidak mengunci percobaan ulang.
+  assert.equal(sideEffectAlreadyDone(
+    [{ tool: "send_selfie", result: { ok: false } }], { name: "send_selfie" }), false);
 });

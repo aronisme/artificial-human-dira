@@ -5,3 +5,13 @@ __pycache__/
 *.db
 *.log
 .DS_Store
+node_modules/
+.wrangler/
+dira-face-reference.png
+selfie-test/
+cloudflare/check-*.py
+cloudflare/debug-silence.py
+cloudflare/list-*.py
+cloudflare/migrate-*.py
+cloudflare/test-*.py
+cloudflare/upload-gallery.py
