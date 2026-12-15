@@ -2650,6 +2650,36 @@ export default {
         }
         return json({ ok: true, results });
       }
+
+      if (url.pathname === "/admin/test-tool" && request.method === "POST") {
+        const groq = buildPool(env).find(e => e.provider === "groq");
+        if (!groq) return json({ ok: false, error: "no groq key" });
+        const prompt = `Kamu layer persepsi Dira. Balas HANYA JSON dengan bentuk {"understood":"...","tool_requests":[{"name":"...","args":{}}]}. Tool yang ada: web_search {query}, schedule_create {kind,title,due_in_minutes,recurrence}, gallery_list {}, send_gallery_photo {id,caption}, wallet_check {}. Kosongkan tool_requests bila tidak perlu tool.`;
+        const cases = [
+          "sayang cari berita final BWF hari ini dong",
+          "ingatkan aku minum air 10 menit lagi ya",
+          "kirim foto dari galeri kamu dong",
+          "dompet kamu isinya berapa sekarang",
+          "aku kangen kamu",
+        ];
+        const results = [];
+        for (const c of cases) {
+          const t0 = Date.now();
+          try {
+            const r = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
+              method: "POST",
+              headers: { "content-type": "application/json", authorization: `Bearer ${groq.key}` },
+              body: JSON.stringify({ model: "openai/gpt-oss-120b", temperature: 0.2,
+                response_format: { type: "json_object" },
+                messages: [{ role: "system", content: prompt }, { role: "user", content: c }] }),
+            }, 30000);
+            const data = await r.json().catch(() => ({}));
+            results.push({ case: c, ok: r.ok, ms: Date.now() - t0,
+              text: String(data.choices?.[0]?.message?.content || JSON.stringify(data)).slice(0, 300) });
+          } catch (e) { results.push({ case: c, ok: false, ms: Date.now() - t0, error: String(e.message || e).slice(0, 160) }); }
+        }
+        return json({ ok: true, results });
+      }
       if (url.pathname === "/admin/health") {
         const r = await diraStub(env).fetch("https://dira/health");
         return json(await r.json());
