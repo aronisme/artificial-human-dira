@@ -20,6 +20,9 @@ class_name = "ConversationSession"
 
 # Worker live sudah punya migration_tag v3 untuk class yang sama.
 # Jangan deklarasikan migration baru di sini, deploy akan gagal code 10074.
+[exports.ConversationSession]
+type = "durable-object"
+storage = "sqlite"
 
 [[d1_databases]]
 binding = "DB"
