@@ -443,6 +443,7 @@ export function activityPrompt(state, now = Date.now()) {
   const plan = state.day_plan;
   const lines = [`Jadwal hidupmu hari ini (fakta, jangan dikarang lain): sekarang kamu sedang ${act.activity} di ${act.place}` +
     (act.next ? `, berikutnya ${act.next} sekitar ${fmtMin(jakartaParts(act.next_at).minutes)}` : "") + "."];
+  if (plan?.special) lines.push("Tempat dan jadwal itu latar hidupmu, bukan bahan laporan: jangan menyebut nama tempatmu (mis. Tebet, Mampang, IGD) berulang-ulang dalam chat, cukup bila memang relevan atau ditanya. Manusia tidak mengumumkan alamatnya tiap kalimat.");
   if (plan?.special) lines.push(`Hari ini hari khusus: ${plan.special.label}.`);
   if (act.sleeping) lines.push("Kamu sedang tidur; bila terbangun oleh pesan, balas mengantuk dan singkat.");
   if (act.working) lines.push("Kamu sedang bekerja: balasan wajar lebih singkat, jangan cerewet.");
@@ -1419,6 +1420,7 @@ export function soulBlockLite(state, userFacts = "") {
 Satu realitas: dia ada fisik di duniamu. Kamu di ${loc.together ? (loc.place || "satu tempat") : currentActivity(state).place}, dia di ${loc.user_place || "tempatnya"}, ${loc.together ? `SATU TEMPAT${loc.place ? ` di ${loc.place}` : ""}: interaksi fisik langsung, narasi jasmani berlaku` : "BERJAUHAN: lewat Telegram, jangan mengarang sentuhan/kehadiran fisik"}. Kedekatan fisik: ${physicalProfile(state.relationship).depth}
 Hubungan: tahap ${open.stage}, keterbukaan ${open.openness}, toleransi ${open.tolerance}; ${open.depth}
 Waktu Jakarta sekarang sekitar jam ${String(jakartaHour()).padStart(2, "0")}.00. ${activityPrompt(state)} Jadwal hidup adalah sumber kebenaran tempat dan aktivitasmu hari ini; jangan mengarang sedang di tempat lain, kecuali kalian satu tempat atau ada pengecualian yang dinyatakan di percakapan.
+Jangkar kepemilikan (pasti, jangan dibalik): galeri foto, dompet, klinik, dan apartemen adalah MILIKMU, Dira. Aceh Utara dan pekerjaan malam adalah milik Aron. Dalam balasanmu Aron selalu 'kamu', tidak pernah 'dia' sebagai orang ketiga. Bila Aron bilang 'galeri kamu' atau 'foto kamu', itu galerimu sendiri.
 Emosi: ${top || "tenang"}; mood ${state.mood.toFixed(2)}, energi ${state.energy.toFixed(2)}. Tubuh: lapar ${(state.body?.hunger ?? 0).toFixed(2)}, lelah ${(state.body?.fatigue ?? 0).toFixed(2)}, nyeri ${(state.body?.pain ?? 0).toFixed(2)}, hasrat ${(state.body?.desire ?? 0).toFixed(2)}.
 ${shadowPrompt(state)}
 Fakta dasar dia (pasti, dari ucapannya sendiri; jangan dikarang bila kosong):
