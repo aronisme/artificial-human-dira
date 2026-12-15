@@ -549,6 +549,34 @@ export function applyEmotionShift(state, shift = {}) {
   return state;
 }
 
+
+export function appraisalEmotionFloor(appraisal = {}) {
+  const a = appraisal || {};
+  const pleasant = clamp01(Number(a.pleasant) || 0);
+  const hurt = clamp01(Number(a.hurt) || 0);
+  const threat = clamp01(Number(a.threat) || 0);
+  return {
+    joy: pleasant * 0.18,
+    affection: pleasant * 0.14,
+    sadness: hurt * 0.20,
+    disappointment: hurt * 0.16,
+    anger: threat * 0.22,
+    anxiety: threat * 0.14,
+    fear: threat * 0.08,
+  };
+}
+export function emotionBodyCoupling(state) {
+  const e = state.emotions || {};
+  const b = state.body = state.body || {};
+  const anger = e.anger || 0, shame = e.shame || 0, affection = e.affection || 0;
+  const anxiety = e.anxiety || 0, joy = e.joy || 0;
+  b.comfort = clamp01((b.comfort ?? 0.6) - anger*0.08 - shame*0.05 - anxiety*0.05 + joy*0.04);
+  b.fatigue = clamp01((b.fatigue ?? 0.3) + anger*0.03 + anxiety*0.02);
+  const hurt = state.relationship?.unresolved_hurt || 0;
+  b.desire = clamp01((b.desire ?? 0.2) + affection*0.06 + joy*0.03 - hurt*0.08 - (b.fatigue||0)*0.03);
+  return state;
+}
+
 export function relationshipScore(r) {
   return 0.22*r.trust + 0.20*r.closeness + 0.15*r.safety + 0.18*r.affection_bond
        + 0.15*r.commitment + 0.10*r.respect - 0.25*r.unresolved_hurt;
@@ -1936,7 +1964,9 @@ export class ConversationSession {
         await this.saveState(state);
       return { ok: true, interrupted: true, bubbles: [] };
     }
+    applyEmotionShift(state, appraisalEmotionFloor(perception.appraisal));
     applyEmotionShift(state, perception.my_emotion_shift);
+    emotionBodyCoupling(state);
     if (state.location?.user_place === "klinik" && state.location?.dira_place && state.location.dira_place !== "Jakarta Selatan") {
       state.location.user_place = state.location.dira_place;
       state.location.dira_place = "Jakarta Selatan";
