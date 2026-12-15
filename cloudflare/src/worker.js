@@ -2603,6 +2603,53 @@ export default {
         await telegram(env, "setMyShortDescription", { short_description: "Dira, companion virtualmu." });
         return json({ ok: !!r.ok, webhook_url: webhookUrl, telegram: r.description || r });
       }
+
+      if (url.pathname === "/admin/test-models" && request.method === "POST") {
+        const pool = buildPool(env);
+        const wanted = ["groq", "gemini", "mistral", "openrouter", "xkiro", "workersai"];
+        const results = [];
+        for (const provider of wanted) {
+          const entry = pool.find(e => e.provider === provider);
+          if (!entry) { results.push({ provider, ok: false, error: "no key" }); continue; }
+          for (const layer of ["perception", "expression", "consolidation"]) {
+            const model = modelFor(env, provider, layer);
+            const t0 = Date.now();
+            try {
+              const text = await callProvider(env, entry, layer, [
+                { role: "system", content: "Jawab hanya JSON." },
+                { role: "user", content: 'Balas {"ok":true} saja.' },
+              ]);
+              results.push({ provider, layer, model, ok: true, ms: Date.now() - t0, sample: String(text).slice(0, 60) });
+            } catch (e) {
+              results.push({ provider, layer, model, ok: false, ms: Date.now() - t0, error: String(e.message || e).slice(0, 160) });
+            }
+          }
+        }
+        // Kandidat Groq baru untuk layer 1/2
+        const groq = pool.find(e => e.provider === "groq");
+        if (groq) {
+          for (const model of ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]) {
+            const t0 = Date.now();
+            try {
+              const r = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
+                method: "POST",
+                headers: { "content-type": "application/json", authorization: `Bearer ${groq.key}` },
+                body: JSON.stringify({ model, messages: [
+                  { role: "system", content: "Jawab hanya JSON." },
+                  { role: "user", content: 'Balas {"ok":true} saja.' },
+                ], temperature: 0.2 }),
+              }, 30000);
+              const data = await r.json().catch(() => ({}));
+              const text = data.choices?.[0]?.message?.content || "";
+              results.push({ provider: "groq-candidate", model, ok: r.ok && !!text, ms: Date.now() - t0,
+                sample: String(text).slice(0, 60), error: r.ok ? undefined : JSON.stringify(data).slice(0, 160) });
+            } catch (e) {
+              results.push({ provider: "groq-candidate", model, ok: false, ms: Date.now() - t0, error: String(e.message || e).slice(0, 160) });
+            }
+          }
+        }
+        return json({ ok: true, results });
+      }
       if (url.pathname === "/admin/health") {
         const r = await diraStub(env).fetch("https://dira/health");
         return json(await r.json());
