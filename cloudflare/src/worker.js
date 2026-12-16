@@ -1439,7 +1439,7 @@ Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lap
 Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption Indonesia,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption}. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
-{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0},"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
+{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0},"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
 }
 
 function expressionPrompt(state, perception, gate, userModel = "", userFacts = "", recentContext = "") {
@@ -1796,7 +1796,7 @@ export class ConversationSession {
       + fresh.map((r) => `[ARON] ${String(r.user_text).slice(0, 400)}\n[DIRA] ${String(r.reply).slice(0, 400)}`).join("\n");
   }
 
-  async perceive(state, health, eventText, batchRef = null) {
+  async perceive(state, health, eventText, batchRef = null, onAck = null) {
     const memories = await this.retrieveMemories(eventText);
     const recentContext = await this.recentContext();
     const userModel = await this.loadUserModel(6, 500).catch(() => "");
@@ -1814,6 +1814,11 @@ export class ConversationSession {
       if (!perception) throw new Error("persepsi bukan JSON valid");
       const reqs = (perception.tool_requests || []).slice(0, 3);
       if (!reqs.length || round === 2) break;
+      if (round === 0 && onAck && perception.ack) {
+        // Bicara dulu, bekerja di latar: kalimat penahan dikirim sekarang,
+        // tool tetap berjalan sesudahnya dalam proses yang sama.
+        try { await onAck(String(perception.ack).slice(0, 300)); } catch {}
+      }
       // Terinterupsi pesan beruntun: berhenti SEBELUM tool berikutnya,
       // supaya tidak ada tindakan luar yang terlanjur jalan lalu
       // diulang saat pemrosesan gabungan.
@@ -1956,7 +1961,10 @@ export class ConversationSession {
     }
     let perception, bubbles = [];
     try {
-      perception = await this.perceive(state, health, eventText, batchRef);
+      perception = await this.perceive(state, health, eventText, batchRef,
+        (!internal && state.chat_id && !batchRef?.interrupted)
+          ? async (ack) => { await sendBubbles(this.env, state.chat_id, [ack]); }
+          : null);
     } catch (e) {
       await this.saveHealth(health);
       if (batchRef?.interrupted) return { ok: true, interrupted: true, bubbles: [] };
