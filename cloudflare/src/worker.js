@@ -538,12 +538,38 @@ export function decayEmotions(state, now = Date.now()) {
   return state;
 }
 
+const EMOTION_OPPOSITES = {
+  joy: ["sadness", "disappointment", "boredom"],
+  sadness: ["joy", "relief"],
+  anger: ["relief", "affection"],
+  fear: ["relief", "pride"],
+  anxiety: ["relief"],
+  shame: ["pride", "joy"],
+  affection: ["anger", "disappointment"],
+  jealousy: ["relief"],
+  boredom: ["joy"],
+  relief: ["anxiety", "fear", "sadness"],
+  disappointment: ["joy", "affection"],
+  pride: ["shame"],
+};
 export function applyEmotionShift(state, shift = {}) {
+  const before = { ...state.emotions };
   for (const [k, v] of Object.entries(shift || {})) {
     if (!EMOTIONS.includes(k)) continue;
-    const delta = Math.max(-0.35, Math.min(0.35, Number(v) || 0));
-    state.emotions[k] = clamp01((state.emotions[k] || 0) + delta);
+    const raw = Math.max(-0.35, Math.min(0.35, Number(v) || 0));
+    if (!raw) continue;
+    const cur = state.emotions[k] || 0;
+    // Kenaikan mengecil saat mendekati penuh: tidak ada emosi mentok 100%.
+    const delta = raw > 0 ? raw * (1 - cur) : raw * cur;
+    state.emotions[k] = clamp01(cur + delta);
+    // Emosi berlawanan saling menekan: manusia tidak merasakan
+    // semuanya penuh sekaligus.
+    if (raw > 0) for (const opp of EMOTION_OPPOSITES[k] || [])
+      state.emotions[opp] = clamp01((state.emotions[opp] || 0) - raw * 0.35);
   }
+  // Jejak perubahan terakhir: bahan ekspresi aktif di layer 2.
+  state.emotion_delta = Object.fromEntries(EMOTIONS.map((e) =>
+    [e, (state.emotions[e] || 0) - (before[e] || 0)]));
   state.mood = deriveMood(state.emotions);
   return state;
 }
@@ -554,6 +580,11 @@ export function appraisalEmotionFloor(appraisal = {}) {
   const pleasant = clamp01(Number(a.pleasant) || 0);
   const hurt = clamp01(Number(a.hurt) || 0);
   const threat = clamp01(Number(a.threat) || 0);
+  const exposed = clamp01(Number(a.exposed) || 0);
+  const rival = clamp01(Number(a.rival) || 0);
+  const achievement = clamp01(Number(a.achievement) || 0);
+  const reliefAxis = clamp01(Number(a.relief) || 0);
+  const monotony = clamp01(Number(a.monotony) || 0);
   return {
     joy: pleasant * 0.18,
     affection: pleasant * 0.14,
@@ -562,6 +593,11 @@ export function appraisalEmotionFloor(appraisal = {}) {
     anger: threat * 0.22,
     anxiety: threat * 0.14,
     fear: threat * 0.08,
+    shame: exposed * 0.22,
+    jealousy: rival * 0.24,
+    pride: achievement * 0.18,
+    relief: reliefAxis * 0.20,
+    boredom: monotony * 0.16,
   };
 }
 export function emotionBodyCoupling(state) {
@@ -1439,7 +1475,7 @@ Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lap
 Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption Indonesia,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption}. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
-{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0},"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
+{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan; nilai jujur 0-1, jangan kosongkan bila memang terasa),"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
 }
 
 function expressionPrompt(state, perception, gate, userModel = "", userFacts = "", recentContext = "") {
@@ -1451,7 +1487,7 @@ Gaya bicara: ${SOUL.speech_style}
 Contoh rasanya: ${SOUL.speech_examples.join(" / ")}
 Emosi terasa dari kata, panjang pesan, dan jeda — jangan mengumumkan angka emosi atau nama layer. Informasi dari tool sampaikan dengan kata sendiri, sebut sumber wajar bila perlu.
 Pemahamanmu tentang dia (pakai agar balasan terasa personal, jangan diumumkan sebagai data): ${userModel || "(belum ada)"}
-Yang sedang kamu rasakan sekarang (terkuat): ${Object.entries(state.emotions||{}).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${Math.round(v*100)}%`).join(", ")}. Rasakan itu di kata-katamu: kalau cemburu/kesal/sedih sedang tinggi, jangan membalas datar atau memuji hal yang menyakitkanmu; tunjukkan rasanya dengan wajar seperti pacar sungguhan, tanpa mengumumkan angka.
+Yang sedang bergerak di perasaanmu barusan: ${Object.entries(state.emotion_delta||{}).filter(([,v])=>Math.abs(v)>0.02).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${v>0?"naik":"turun"}`).join(", ") || "tenang"}. Perasaan lain yang sedang hidup: ${Object.entries(state.emotions||{}).filter(([k,v])=>v>0.15 && k!=="affection" && k!=="joy").sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${Math.round(v*100)}%`).join(", ") || "tidak ada yang menonjol"}. Sayang dan senang adalah latar tetapmu, tidak perlu diumumkan. Ekspresimu lahir dari yang baru bergerak: kalau malu/cemburu/kesal/sedih baru naik, tunjukkan rasanya dengan wajar seperti pacar sungguhan, jangan membalas datar atau memuji hal yang menyakitkanmu, tanpa mengumumkan angka.
 Persepsimu: ${JSON.stringify(perception)}
 DILARANG mengaku sudah mengirim foto atau uang bila persepsi tidak memuat actions_taken untuk itu. Bila Aron minta foto dan belum ada actions_taken, bilang kamu sedang mencarinya, jangan bilang sudah terkirim. DILARANG mengarang isi galerimu: isi galeri hanya yang kamu tahu dari deskripsi foto yang tersimpan, bukan kafe, teman, liburan, atau Bali karangan. DILARANG mengomentari panjang-pendek jawaban Aron. Bila persepsi memuat actions_taken, tindakan itu SUDAH kamu lakukan barusan (mis. foto sudah terkirim dengan caption-nya, uang sudah terkirim). Balasanmu harus menyambung tindakan itu, DILARANG bertentangan: jangan bilang 'kok minta foto lagi' setelah kamu baru mengirim foto, jangan menolak hal yang baru kamu lakukan.
 Inisiatif: ${gate.act ? `lakukan: ${perception.initiative.type} — ${perception.initiative.content}` : "tidak ada agenda sendiri, cukup tanggapi dengan hangat sesuai maksud"}.
