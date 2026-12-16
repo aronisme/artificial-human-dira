@@ -1907,6 +1907,30 @@ export class ConversationSession {
       messages = [...messages,
         { role: "assistant", content: JSON.stringify(perception) },
         { role: "user", content: `Hasil tool: ${JSON.stringify(results).slice(0, 6000)}\nTafsirkan hasil itu dan keluarkan persepsi final JSON yang sama formatnya, tool_requests kosong kecuali benar-benar perlu lagi.` }];
+      // Pekerjaan yang dimulai wajib selesai atau jujur gagal: membuka
+      // galeri untuk permintaan foto tidak boleh jadi hasil akhir.
+      const openedGallery = results.some((r) => r.name === "gallery_list" && r.ok);
+      const sentPhoto = actionsTaken.some((a) =>
+        a.tool === "send_gallery_photo" || a.tool === "send_selfie");
+      if (openedGallery && !sentPhoto && round < 2 && !batchRef?.interrupted) {
+        const { text: forced } = await callLLM(this.env, health, "perception", [
+          ...messages,
+          { role: "user", content: "Kamu sudah membuka galerimu karena Aron meminta foto. Pekerjaan ini belum selesai. Pilih SATU foto dari daftar tadi yang paling sesuai permintaannya, bukan foto yang baru saja terkirim, lalu keluarkan persepsi JSON dengan tool_requests berisi send_gallery_photo {id, caption baru sesuai momen}. Bila kamu memang menolak atau tidak ada yang layak, kosongkan tool_requests dan nyatakan penolakan jujur itu di intent. Berhenti tanpa memilih dan tanpa menolak tidak diperbolehkan." },
+        ], { json: true, temperature: 0.4 });
+        const forcedPerception = parseJsonLoose(forced);
+        const forcedReqs = (forcedPerception?.tool_requests || [])
+          .filter((r) => r.name === "send_gallery_photo").slice(0, 1);
+        if (forcedReqs.length && !batchRef?.interrupted) {
+          const res = await this.runTool(state, forcedReqs[0]);
+          if (res.ok) {
+            actionsTaken.push({ tool: forcedReqs[0].name, args: forcedReqs[0].args, result: res });
+            perception = { ...perception, ...forcedPerception, tool_requests: [] };
+          }
+        } else if (forcedPerception) {
+          perception = { ...perception, ...forcedPerception, tool_requests: [] };
+        }
+        break;
+      }
     }
     if (actionsTaken.length) perception.actions_taken = actionsTaken;
     if (batchRef) batchRef.actions = actionsTaken;
