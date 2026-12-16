@@ -1494,7 +1494,7 @@ const DDL = [
   `CREATE TABLE IF NOT EXISTS dira_user_facts (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, value TEXT, source TEXT, updated_at INTEGER)`,
   `CREATE TABLE IF NOT EXISTS dira_assets (key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER)`,
   `CREATE TABLE IF NOT EXISTS dira_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, amount INTEGER, note TEXT, balance_after INTEGER, created_at INTEGER)`,
-  `CREATE TABLE IF NOT EXISTS dira_gallery (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, caption TEXT, prompt TEXT, source TEXT, stage TEXT, privacy TEXT DEFAULT 'biasa', description TEXT, image_b64 TEXT, mime TEXT, created_at INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS dira_gallery (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, caption TEXT, prompt TEXT, source TEXT, stage TEXT, privacy TEXT DEFAULT 'biasa', description TEXT, image_b64 TEXT, mime TEXT, created_at INTEGER, last_sent_at INTEGER, sent_count INTEGER DEFAULT 0)`,
 ];
 
 export class ConversationSession {
@@ -1749,8 +1749,9 @@ export class ConversationSession {
         result = { ok: true, direction: args.direction, amount, dompet: state.finance.cash, rekening: state.finance.bank };
       } else if (name === "gallery_list") {
         const { results } = await this.env.DB.prepare(
-          `SELECT id,title,caption,description,source,stage,privacy,created_at FROM dira_gallery ORDER BY id DESC LIMIT 30`).all();
-        result = results;
+          `SELECT id,title,description,privacy,created_at,last_sent_at,sent_count FROM dira_gallery ORDER BY id DESC LIMIT 40`).all();
+        result = { catatan: "Ini ingatan visualmu tentang fotomu sendiri: description adalah apa yang ada di foto itu. Caption TIDAK disimpan di sini; caption selalu kamu tulis baru sesuai momen sekarang, jangan mengarang tempat/keadaan yang tidak ada di description. Foto dengan last_sent_at baru saja terkirim; jangan mengirim foto yang sama berulang dalam waktu dekat kecuali dia memintanya lagi.",
+          foto: results };
       } else if (name === "send_gallery_photo") {
         const row = await this.env.DB.prepare(`SELECT * FROM dira_gallery WHERE id=?`).bind(Number(args.id)).first();
         if (!row) throw new Error("foto galeri tidak ditemukan");
@@ -1761,12 +1762,14 @@ export class ConversationSession {
         const form = new FormData();
         form.append("chat_id", String(state.chat_id));
         form.append("photo", new Blob([bytes], { type: row.mime || "image/jpeg" }), "dira-galeri.jpg");
-        const cap = String(args.caption || row.caption || "").slice(0, 900);
+        const cap = String(args.caption || "").slice(0, 900);
         if (cap) form.append("caption", cap);
         const r = await fetch(`https://api.telegram.org/bot${this.env.TELEGRAM_BOT_TOKEN}/sendPhoto`, { method: "POST", body: form });
         const j = await r.json().catch(() => ({}));
         if (!j.ok) throw new Error("telegram sendPhoto gagal: " + (j.description || r.status));
-        result = { sent: true, id: row.id, title: row.title };
+        await this.env.DB.prepare(`UPDATE dira_gallery SET last_sent_at=?, sent_count=COALESCE(sent_count,0)+1 WHERE id=?`)
+          .bind(Date.now(), row.id).run().catch(() => {});
+        result = { sent: true, id: row.id, title: row.title, description: row.description };
       } else if (name === "search_memory") {
         result = (await this.retrieveMemories(args.query || "")).map(m => ({ id: m.id, event: memoryDisplay(m), meaning: m.meaning }));
       } else { ok = false; result = { error: "tool tidak dikenal" }; }
