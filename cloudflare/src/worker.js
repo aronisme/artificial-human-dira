@@ -2024,7 +2024,7 @@ export class ConversationSession {
           const wakeAt = act.next_at || nextQuietEnd(now, state);
           await this.runTool(state, { name: "schedule_create", args: {
             kind: "delayed_reply", title: "Membalas chat yang masuk saat tidur",
-            payload: JSON.stringify({ eventText: String(eventText).slice(0, 3000), sleepHeld: true }),
+            payload: JSON.stringify({ eventText: String(eventText).slice(0, 3000), sleepHeld: true, sentAt: now }),
             due_in_minutes: Math.max(1, Math.ceil((wakeAt - now) / 60000)),
             recurrence: "once", created_by: "self" } }).catch(() => {});
           // Notifikasi tidur: sekali per malam, pada chat pertama yang
@@ -2372,10 +2372,12 @@ export class ConversationSession {
         continue;
       }
       if (s.kind === "delayed_reply") {
-        let original = "", sleepHeld = false;
-        try { const pl = JSON.parse(s.payload || "{}"); original = pl.eventText || ""; sleepHeld = !!pl.sleepHeld; } catch {}
+        let original = "", sleepHeld = false, sentAt = null;
+        try { const pl = JSON.parse(s.payload || "{}"); original = pl.eventText || ""; sleepHeld = !!pl.sleepHeld; sentAt = pl.sentAt || null; } catch {}
+        const sentStr = sentAt ? new Date(sentAt).toLocaleString("id-ID",
+          { timeZone: "Asia/Jakarta", weekday: "long", hour: "2-digit", minute: "2-digit" }) : null;
         if (original) await this.handleEvent(
-          `[balasan tertunda: ${sleepHeld ? "chat ini masuk semalam saat kamu tidur dan baru kamu baca setelah bangun; akui itu hangat, sebut kamu baru bangun" : "tadi kamu menunda membalas karena keadaanmu; akui jedanya seperlunya tanpa drama"}; sekarang balas pesan dia ini dengan natural]\n${original}`,
+          `[balasan tertunda: ${sleepHeld ? `chat ini dikirim Aron ${sentStr ? "pada " + sentStr : "semalam"} saat kamu sudah tidur, dan baru kamu baca sekarang setelah bangun. Konteks waktunya adalah saat dia mengirim, BUKAN sekarang: bila dia bertanya "udah tidur?" itu pertanyaan semalam, jawab bahwa semalam kamu memang sudah tidur dan baru membaca pagi ini, jangan menganggap dia bertanya soal tidur di pagi hari. Akui jedanya dengan hangat` : "tadi kamu menunda membalas karena keadaanmu; akui jedanya seperlunya tanpa drama"}; sekarang balas pesan dia ini dengan natural]\n${original}`,
           { internal: true, delayedReply: true });
         continue;
       }
