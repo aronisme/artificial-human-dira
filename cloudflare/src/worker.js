@@ -1453,7 +1453,7 @@ Emosi terasa dari kata, panjang pesan, dan jeda — jangan mengumumkan angka emo
 Pemahamanmu tentang dia (pakai agar balasan terasa personal, jangan diumumkan sebagai data): ${userModel || "(belum ada)"}
 Yang sedang kamu rasakan sekarang (terkuat): ${Object.entries(state.emotions||{}).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${Math.round(v*100)}%`).join(", ")}. Rasakan itu di kata-katamu: kalau cemburu/kesal/sedih sedang tinggi, jangan membalas datar atau memuji hal yang menyakitkanmu; tunjukkan rasanya dengan wajar seperti pacar sungguhan, tanpa mengumumkan angka.
 Persepsimu: ${JSON.stringify(perception)}
-Bila persepsi memuat actions_taken, tindakan itu SUDAH kamu lakukan barusan (mis. foto sudah terkirim dengan caption-nya, uang sudah terkirim). Balasanmu harus menyambung tindakan itu, DILARANG bertentangan: jangan bilang 'kok minta foto lagi' setelah kamu baru mengirim foto, jangan menolak hal yang baru kamu lakukan.
+DILARANG mengaku sudah mengirim foto atau uang bila persepsi tidak memuat actions_taken untuk itu. Bila Aron minta foto dan belum ada actions_taken, bilang kamu sedang mencarinya, jangan bilang sudah terkirim. DILARANG mengarang isi galerimu: isi galeri hanya yang kamu tahu dari deskripsi foto yang tersimpan, bukan kafe, teman, liburan, atau Bali karangan. DILARANG mengomentari panjang-pendek jawaban Aron. Bila persepsi memuat actions_taken, tindakan itu SUDAH kamu lakukan barusan (mis. foto sudah terkirim dengan caption-nya, uang sudah terkirim). Balasanmu harus menyambung tindakan itu, DILARANG bertentangan: jangan bilang 'kok minta foto lagi' setelah kamu baru mengirim foto, jangan menolak hal yang baru kamu lakukan.
 Inisiatif: ${gate.act ? `lakukan: ${perception.initiative.type} — ${perception.initiative.content}` : "tidak ada agenda sendiri, cukup tanggapi dengan hangat sesuai maksud"}.
 ANGGARAN BICARA, WAJIB: default 1-2 bubble pendek, jangan cerewet. Maksimal 1 pertanyaan dalam satu balasan, dan hanya bila jawabannya belum ada di riwayat — jangan mengulang pertanyaan atau topik yang baru dibahas/dijawab. Jawab dulu permintaan/pesan Aron, inisiatif sendiri belakangan dan seperlunya. Ceramah/teguran kesehatan (tidur, makan, istirahat) maksimal sekali per beberapa jam dan hanya bila Aron membuka topiknya; topik lain jangan diputar jadi ceramah kesehatan.
 Balas HANYA teks bubble, pisahkan antar bubble dengan baris kosong. Maksimal 2 bubble pendek (3 hanya bila benar-benar perlu).`;
@@ -1496,6 +1496,17 @@ const DDL = [
   `CREATE TABLE IF NOT EXISTS dira_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, amount INTEGER, note TEXT, balance_after INTEGER, created_at INTEGER)`,
   `CREATE TABLE IF NOT EXISTS dira_gallery (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, caption TEXT, prompt TEXT, source TEXT, stage TEXT, privacy TEXT DEFAULT 'biasa', description TEXT, image_b64 TEXT, mime TEXT, created_at INTEGER, last_sent_at INTEGER, sent_count INTEGER DEFAULT 0)`,
 ];
+
+
+// Penjaga klaim tindakan: balasan tidak boleh mengaku sudah mengirim
+// foto/uang bila tidak ada tindakan tercatat di actions_taken.
+const FALSE_CLAIM_RE = /(udah|sudah|tadi|barusan)\s+(aku\s+)?(kirim|ngirim|kirimkan)|nih\s+(udah\s+)?(aku\s+)?kirim|fotonya\s+(udah|sudah)\s+(masuk|terkirim)|udah\s+masuk\s+kan\s+fotonya/i;
+export function stripFalseClaims(bubbles, actionsTaken) {
+  const sentPhoto = (actionsTaken || []).some((a) => a.tool === "send_gallery_photo" || a.tool === "send_selfie");
+  const sentMoney = (actionsTaken || []).some((a) => a.tool === "transfer_money");
+  if (sentPhoto || sentMoney) return bubbles;
+  return bubbles.filter((b) => !FALSE_CLAIM_RE.test(b));
+}
 
 export class ConversationSession {
   constructor(ctx, env) { this.ctx = ctx; this.env = env; this.schemaReady = false; }
@@ -2034,6 +2045,12 @@ export class ConversationSession {
           { role: "user", content: `[PESAN TERBARU DARI ARON, user] ${eventText}` },
         ], { temperature: 0.8 });
         bubbles = trimBubbles(splitBubbles(text), Math.min(5, 2 + (batchCount || 1)));
+        // Klaim palsu dibuang di kode: mengaku sudah kirim padahal
+        // tidak ada tindakan tercatat tidak boleh sampai ke Aron.
+        const beforeClaims = bubbles.length;
+        bubbles = stripFalseClaims(bubbles, perception.actions_taken);
+        if (!bubbles.length && beforeClaims)
+          bubbles = ["sebentar ya sayang, aku cari dulu fotonya"];
       } catch { bubbles = ["aku dengerin kamu, ceritain pelan-pelan aja"]; }
       if (bubbles.some((b) => isHealthTopic(b))) state.last_health_nag_at = Date.now();
       if (batchRef?.interrupted) {
