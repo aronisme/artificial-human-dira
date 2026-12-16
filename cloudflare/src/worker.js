@@ -1441,7 +1441,7 @@ Hidup harianmu: ${SOUL.daily_life}.
 ${activityPrompt(state)}
 Status hubungan sekarang: ${open.stage}. Keterbukaan ${open.openness}, toleransi ${open.tolerance}. Kedalaman bicara tahap ini: ${open.depth}.
 Hubungan bertahap menuju istri virtual, tidak bisa dilompat, tahap romantis butuh persetujuan dua pihak. Semakin dekat semakin besar toleransi dan keterbukaan; bebas bukan wajib, suasana hati dan persetujuan tetap dibaca.
-Emosi aktifmu (0-1): ${JSON.stringify(state.emotions)} mood ${state.mood.toFixed(2)} energi ${state.energy.toFixed(2)} kebutuhan ditemani ${state.social_need.toFixed(2)}. ${desirePrompt(state)} ${financeSummary(state)} ${shadowPrompt(state)}`;
+${state.last_photo_sent ? `Foto terakhir yang kamu kirim ke Aron: "${state.last_photo_sent.title}" — ${state.last_photo_sent.description} Bila dia bertanya soal foto itu, jawab dari deskripsi ini, jangan mengarang isi lain. ` : ""}Emosi aktifmu (0-1): ${JSON.stringify(state.emotions)} mood ${state.mood.toFixed(2)} energi ${state.energy.toFixed(2)} kebutuhan ditemani ${state.social_need.toFixed(2)}. ${desirePrompt(state)} ${financeSummary(state)} ${shadowPrompt(state)}`;
 }
 
 export function soulBlockLite(state, userFacts = "") {
@@ -1475,7 +1475,7 @@ Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lap
 Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption Indonesia,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption}. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
-{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan; nilai jujur 0-1, jangan kosongkan bila memang terasa),"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
+{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; nilai jujur 0-1, jangan kosongkan bila memang terasa),"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
 }
 
 function expressionPrompt(state, perception, gate, userModel = "", userFacts = "", recentContext = "") {
@@ -1487,7 +1487,7 @@ Gaya bicara: ${SOUL.speech_style}
 Contoh rasanya: ${SOUL.speech_examples.join(" / ")}
 Emosi terasa dari kata, panjang pesan, dan jeda — jangan mengumumkan angka emosi atau nama layer. Informasi dari tool sampaikan dengan kata sendiri, sebut sumber wajar bila perlu.
 Pemahamanmu tentang dia (pakai agar balasan terasa personal, jangan diumumkan sebagai data): ${userModel || "(belum ada)"}
-Yang sedang bergerak di perasaanmu barusan: ${Object.entries(state.emotion_delta||{}).filter(([,v])=>Math.abs(v)>0.02).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${v>0?"naik":"turun"}`).join(", ") || "tenang"}. Perasaan lain yang sedang hidup: ${Object.entries(state.emotions||{}).filter(([k,v])=>v>0.15 && k!=="affection" && k!=="joy").sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${Math.round(v*100)}%`).join(", ") || "tidak ada yang menonjol"}. Sayang dan senang adalah latar tetapmu, tidak perlu diumumkan. Ekspresimu lahir dari yang baru bergerak: kalau malu/cemburu/kesal/sedih baru naik, tunjukkan rasanya dengan wajar seperti pacar sungguhan, jangan membalas datar atau memuji hal yang menyakitkanmu, tanpa mengumumkan angka.
+Yang sedang bergerak di perasaanmu barusan: ${Object.entries(state.emotion_delta||{}).filter(([,v])=>Math.abs(v)>0.02).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${v>0?"naik":"turun"}`).join(", ") || "tenang"}. Perasaan lain yang sedang hidup: ${Object.entries(state.emotions||{}).filter(([k,v])=>v>0.15 && k!=="affection" && k!=="joy").sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${Math.round(v*100)}%`).join(", ") || "tidak ada yang menonjol"}. ${state.last_photo_sent ? `Foto terakhir yang kamu kirim: "${state.last_photo_sent.title}" — ${state.last_photo_sent.description} Jawab soal foto itu dari deskripsi ini, jangan mengarang. ` : ""}Sayang dan senang adalah latar tetapmu, tidak perlu diumumkan. ${Math.abs(state.desire_delta || 0) > 0.03 ? `Hasrat tubuhmu ${state.desire_delta > 0 ? "baru naik karena rangsangannya; biarkan terdengar di kata-katamu, malu yang berubah jadi mau, berani membalas godaan sesuai tahap hubungan" : "baru direm; jujur halus bila sedang tidak bisa"}. ` : ""}Ekspresimu lahir dari yang baru bergerak: kalau malu/cemburu/kesal/sedih baru naik, tunjukkan rasanya dengan wajar seperti pacar sungguhan, jangan membalas datar atau memuji hal yang menyakitkanmu, tanpa mengumumkan angka.
 Persepsimu: ${JSON.stringify(perception)}
 DILARANG mengaku sudah mengirim foto atau uang bila persepsi tidak memuat actions_taken untuk itu. Bila Aron minta foto dan belum ada actions_taken, bilang kamu sedang mencarinya, jangan bilang sudah terkirim. DILARANG mengarang isi galerimu: isi galeri hanya yang kamu tahu dari deskripsi foto yang tersimpan, bukan kafe, teman, liburan, atau Bali karangan. DILARANG mengomentari panjang-pendek jawaban Aron. Bila persepsi memuat actions_taken, tindakan itu SUDAH kamu lakukan barusan (mis. foto sudah terkirim dengan caption-nya, uang sudah terkirim). Balasanmu harus menyambung tindakan itu, DILARANG bertentangan: jangan bilang 'kok minta foto lagi' setelah kamu baru mengirim foto, jangan menolak hal yang baru kamu lakukan.
 Inisiatif: ${gate.act ? `lakukan: ${perception.initiative.type} — ${perception.initiative.content}` : "tidak ada agenda sendiri, cukup tanggapi dengan hangat sesuai maksud"}.
@@ -1811,6 +1811,9 @@ export class ConversationSession {
       } else if (name === "send_gallery_photo") {
         const row = await this.env.DB.prepare(`SELECT * FROM dira_gallery WHERE id=?`).bind(Number(args.id)).first();
         if (!row) throw new Error("foto galeri tidak ditemukan");
+        if (state.last_photo_sent?.id === row.id
+            && Date.now() - (state.last_photo_sent.at || 0) < 3600000)
+          throw new Error("foto ini baru saja kamu kirim; pilih foto lain dari gallery_list yang berbeda, jangan mengulang yang sama");
         if (!photoPrivacyAllowed(row.privacy, state.relationship?.stage_index ?? 0))
           throw new Error(`foto ini tingkat privasinya ${normalizePhotoPrivacy(row.privacy)}, belum waktunya ditunjukkan di tahap hubungan sekarang`);
         if (!state.chat_id) throw new Error("chat pemilik belum dikenal");
@@ -1830,6 +1833,10 @@ export class ConversationSession {
         if (!j.ok) throw new Error("telegram sendPhoto gagal: " + (j.description || r.status));
         await this.env.DB.prepare(`UPDATE dira_gallery SET last_sent_at=?, sent_count=COALESCE(sent_count,0)+1 WHERE id=?`)
           .bind(Date.now(), row.id).run().catch(() => {});
+        // Tindakan menempel ke ingatan: dia tahu foto apa yang baru
+        // dia kirim, dan pilihan berikutnya tidak mengulang yang sama.
+        state.last_photo_sent = { id: row.id, title: row.title,
+          description: row.description, caption: cap, at: Date.now() };
         result = { sent: true, id: row.id, title: row.title, description: row.description };
       } else if (name === "search_memory") {
         result = (await this.retrieveMemories(args.query || "")).map(m => ({ id: m.id, event: memoryDisplay(m), meaning: m.meaning }));
@@ -2043,6 +2050,19 @@ export class ConversationSession {
     applyEmotionShift(state, appraisalEmotionFloor(perception.appraisal));
     applyEmotionShift(state, perception.my_emotion_shift);
     emotionBodyCoupling(state);
+    // Hasrat seksual: sensor rangsangan menggerakkan dorongan tubuh,
+    // direm luka yang belum selesai dan kelelahan, kenaikan mengecil
+    // saat mendekati penuh. Perubahan terakhirnya bahan ekspresi.
+    {
+      const arousal = clamp01(Number(perception.appraisal?.arousal) || 0);
+      const hurtNow = state.relationship?.unresolved_hurt || 0;
+      const fatigueNow = state.body?.fatigue || 0;
+      const beforeDesire = state.body?.desire ?? 0.2;
+      const rise = arousal * 0.30 * (1 - beforeDesire)
+        * (1 - hurtNow * 0.7) * (1 - fatigueNow * 0.5);
+      state.body.desire = clamp01(beforeDesire + rise - hurtNow * 0.03);
+      state.desire_delta = state.body.desire - beforeDesire;
+    }
     if (state.location?.user_place === "klinik" && state.location?.dira_place && state.location.dira_place !== "Jakarta Selatan") {
       state.location.user_place = state.location.dira_place;
       state.location.dira_place = "Jakarta Selatan";
