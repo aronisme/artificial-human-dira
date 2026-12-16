@@ -1666,10 +1666,16 @@ export class ConversationSession {
         if (!j.ok) throw new Error("telegram sendPhoto gagal: " + (j.description || r.status));
         state.selfie.count += 1; state.selfie.last_at = Date.now(); state.selfie.last_prompt = prompt;
         try {
-          let bin = ""; const bytes = new Uint8Array(img.bytes);
-          for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
-          await this.env.DB.prepare(`INSERT INTO dira_gallery (title,caption,prompt,source,stage,privacy,description,image_b64,mime,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
-            .bind(String(args.title || args.caption || "foto untuk Aron").slice(0,120), String(args.caption || ""), prompt, "selfie", state.relationship?.status || "", privacy, String(args.description || "").slice(0,600), btoa(bin), img.type, Date.now()).run();
+          const bytes = new Uint8Array(img.bytes);
+          let r2Key = null;
+          if (this.env.GALLERY) {
+            r2Key = `selfie/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+            await this.env.GALLERY.put(r2Key, bytes, { httpMetadata: { contentType: img.type || "image/jpeg" } });
+          }
+          let bin = "";
+          if (!r2Key) for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+          await this.env.DB.prepare(`INSERT INTO dira_gallery (title,caption,prompt,source,stage,privacy,description,image_b64,mime,created_at,r2_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(String(args.title || args.caption || "foto untuk Aron").slice(0,120), String(args.caption || ""), prompt, "selfie", state.relationship?.status || "", privacy, String(args.description || "").slice(0,600), r2Key ? "" : btoa(bin), img.type, Date.now(), r2Key).run();
         } catch {}
         return { sent: true, caption: args.caption || null, sisa_hari_ini: 2 - state.selfie.count };
       } catch (e) { lastErr = String(e.message || e); }
