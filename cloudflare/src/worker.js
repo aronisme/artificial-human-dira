@@ -1511,6 +1511,8 @@ export class ConversationSession {
     await this.env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_dira_episodes_job ON dira_episodes(job_id)").run().catch(() => {});
     await this.env.DB.prepare("ALTER TABLE dira_tool_log ADD COLUMN error TEXT").run().catch(() => {});
     await this.env.DB.prepare("ALTER TABLE dira_user_model ADD COLUMN last_evidence_day TEXT").run().catch(() => {});
+    await this.env.DB.prepare("ALTER TABLE dira_gallery ADD COLUMN last_sent_at INTEGER").run().catch(() => {});
+    await this.env.DB.prepare("ALTER TABLE dira_gallery ADD COLUMN sent_count INTEGER DEFAULT 0").run().catch(() => {});
     this.schemaReady = true;
   }
   async loadState() {
