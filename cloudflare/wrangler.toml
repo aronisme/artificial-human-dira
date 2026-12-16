@@ -41,6 +41,10 @@ index_name = "companion-memory-index"
 [ai]
 binding = "AI"
 
+[[r2_buckets]]
+binding = "GALLERY"
+bucket_name = "dira-gallery"
+
 [vars]
 CANONICAL_PERSONA_NAME = "Nadira"
 DEFAULT_LOCALE = "id-ID"

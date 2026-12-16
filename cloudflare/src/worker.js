@@ -1513,6 +1513,7 @@ export class ConversationSession {
     await this.env.DB.prepare("ALTER TABLE dira_user_model ADD COLUMN last_evidence_day TEXT").run().catch(() => {});
     await this.env.DB.prepare("ALTER TABLE dira_gallery ADD COLUMN last_sent_at INTEGER").run().catch(() => {});
     await this.env.DB.prepare("ALTER TABLE dira_gallery ADD COLUMN sent_count INTEGER DEFAULT 0").run().catch(() => {});
+    await this.env.DB.prepare("ALTER TABLE dira_gallery ADD COLUMN r2_key TEXT").run().catch(() => {});
     this.schemaReady = true;
   }
   async loadState() {
@@ -1760,7 +1761,12 @@ export class ConversationSession {
         if (!photoPrivacyAllowed(row.privacy, state.relationship?.stage_index ?? 0))
           throw new Error(`foto ini tingkat privasinya ${normalizePhotoPrivacy(row.privacy)}, belum waktunya ditunjukkan di tahap hubungan sekarang`);
         if (!state.chat_id) throw new Error("chat pemilik belum dikenal");
-        const bytes = Uint8Array.from(atob(row.image_b64), (c) => c.charCodeAt(0));
+        let bytes = null;
+        if (row.r2_key && this.env.GALLERY) {
+          const obj = await this.env.GALLERY.get(row.r2_key).catch(() => null);
+          if (obj) bytes = new Uint8Array(await obj.arrayBuffer());
+        }
+        if (!bytes) bytes = Uint8Array.from(atob(row.image_b64), (c) => c.charCodeAt(0));
         const form = new FormData();
         form.append("chat_id", String(state.chat_id));
         form.append("photo", new Blob([bytes], { type: row.mime || "image/jpeg" }), "dira-galeri.jpg");
