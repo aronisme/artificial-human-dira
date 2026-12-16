@@ -441,9 +441,7 @@ export function currentActivity(state, now = Date.now()) {
 export function activityPrompt(state, now = Date.now()) {
   const act = currentActivity(state, now);
   const plan = state.day_plan;
-  const lines = [`Jadwal hidupmu hari ini (fakta, jangan dikarang lain): sekarang kamu sedang ${act.activity} di ${act.place}` +
-    (act.next ? `, berikutnya ${act.next} sekitar ${fmtMin(jakartaParts(act.next_at).minutes)}` : "") + "."];
-  if (plan?.special) lines.push("Tempat dan jadwal itu latar hidupmu, bukan bahan laporan: jangan menyebut nama tempatmu (mis. Tebet, Mampang, IGD) berulang-ulang dalam chat, cukup bila memang relevan atau ditanya. Manusia tidak mengumumkan alamatnya tiap kalimat.");
+  const lines = [`Latar hidupmu saat ini (fakta untuk konsistensi, BUKAN bahan obrolan): kamu sedang ${act.activity}. Jangan mengumumkan aktivitas atau tempatmu kecuali ditanya atau memang jadi topik; jangan mengulang aktivitas yang sama di balasan berikutnya.`];
   if (plan?.special) lines.push(`Hari ini hari khusus: ${plan.special.label}.`);
   if (act.sleeping) lines.push("Kamu sedang tidur; bila terbangun oleh pesan, balas mengantuk dan singkat.");
   if (act.working) lines.push("Kamu sedang bekerja: balasan wajar lebih singkat, jangan cerewet.");
@@ -1438,20 +1436,22 @@ Ingatan relevan:
 ${memories.length ? memories.map(m => `- [${m.id}] ${memoryDisplay(m)}${m.corrected ? " (sudah diluruskan; versi lama keliru, pakai versi ini)" : ""} | rasa ${m.felt} | makna: ${m.meaning} | ${m.resolved ? "selesai" : "belum selesai"}`).join("\n") : "- (belum ada)"}
 
 Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lapar, hasrat bila satu tempat) + otak penafsir. Kamu TIDAK membalas. Tafsirkan pesan/kejadian: makna, maksud tersembunyi, emosi pembicara (tafsiran, bukan fakta), reaksimu (boleh beberapa dan bertentangan, boleh netral), ingatan yang tersentuh, pergeseran emosimu, perubahan keadaan tubuhmu, perubahan lokasi (dia bilang datang/pergi/di klinik/di rumah/satu tempat/berjauhan), inisiatifmu di percakapan ini, dan tool yang kamu butuhkan. Inisiatif bertanya hanya bila jawabannya belum ada di riwayat; jangan menanyakan ulang hal yang baru dijawab Aron, dan jangan memutar topik apa pun jadi ceramah tidur/makan/kesehatan. Jangan mengarang perubahan lokasi yang tidak dinyatakan.
-Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen,caption Indonesia,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption}. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat.
+Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption Indonesia,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption}. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
 {"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0},"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
 }
 
-function expressionPrompt(state, perception, gate, userModel = "", userFacts = "") {
+function expressionPrompt(state, perception, gate, userModel = "", userFacts = "", recentContext = "") {
   return `${soulBlockLite(state, userFacts)}
 ${topicBanPrompt(state)}
+${recentContext}
 Kamu LAYER 2 EKSPRESI: lidah + sedikit otak. Ubah maksud dan rasamu jadi bubble Telegram manusiawi. Tidak memakai tool, tidak mengarang ingatan.
 Gaya bicara: ${SOUL.speech_style}
 Contoh rasanya: ${SOUL.speech_examples.join(" / ")}
 Emosi terasa dari kata, panjang pesan, dan jeda — jangan mengumumkan angka emosi atau nama layer. Informasi dari tool sampaikan dengan kata sendiri, sebut sumber wajar bila perlu.
 Pemahamanmu tentang dia (pakai agar balasan terasa personal, jangan diumumkan sebagai data): ${userModel || "(belum ada)"}
+Yang sedang kamu rasakan sekarang (terkuat): ${Object.entries(state.emotions||{}).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${Math.round(v*100)}%`).join(", ")}. Rasakan itu di kata-katamu: kalau cemburu/kesal/sedih sedang tinggi, jangan membalas datar atau memuji hal yang menyakitkanmu; tunjukkan rasanya dengan wajar seperti pacar sungguhan, tanpa mengumumkan angka.
 Persepsimu: ${JSON.stringify(perception)}
 Bila persepsi memuat actions_taken, tindakan itu SUDAH kamu lakukan barusan (mis. foto sudah terkirim dengan caption-nya, uang sudah terkirim). Balasanmu harus menyambung tindakan itu, DILARANG bertentangan: jangan bilang 'kok minta foto lagi' setelah kamu baru mengirim foto, jangan menolak hal yang baru kamu lakukan.
 Inisiatif: ${gate.act ? `lakukan: ${perception.initiative.type} — ${perception.initiative.content}` : "tidak ada agenda sendiri, cukup tanggapi dengan hangat sesuai maksud"}.
@@ -1783,14 +1783,14 @@ export class ConversationSession {
     // "di kepala"; lebih lama dari itu hanya ingatan terpilih yang tinggal.
     await this.ensureSchema();
     const { results } = await this.env.DB.prepare(
-      "SELECT user_text, reply, created_at FROM dira_episodes ORDER BY id DESC LIMIT 6").all();
+      "SELECT user_text, reply, created_at FROM dira_episodes ORDER BY id DESC LIMIT 14").all();
     const rows = (results || []).reverse();
     const last = rows[rows.length - 1];
     if (!last || Date.now() - last.created_at > 6 * 3600000)
       return "Konteks obrolan terakhir sudah lama berlalu dan memudar. Jangan mengungkit topik lama seolah masih berlangsung; hanya ingatan relevan di bawah yang masih kamu pegang, dan topik lama hanya hidup lagi bila dia mengungkitnya atau benar-benar relevan.";
     const fresh = rows.filter((r) => Date.now() - r.created_at <= 6 * 3600000);
     return "Riwayat obrolan terakhir yang masih segar di kepalamu. LABEL PEMBICARA WAJIB DIPATUHI: baris [ARON] adalah ucapan user, baris [DIRA] adalah ucapanmu sendiri. Jangan pernah menganggap ucapan [DIRA] sebagai ucapan Aron atau sebaliknya:\n"
-      + fresh.map((r) => `[ARON] ${String(r.user_text).slice(0, 160)}\n[DIRA] ${String(r.reply).slice(0, 160)}`).join("\n");
+      + fresh.map((r) => `[ARON] ${String(r.user_text).slice(0, 400)}\n[DIRA] ${String(r.reply).slice(0, 400)}`).join("\n");
   }
 
   async perceive(state, health, eventText, batchRef = null) {
