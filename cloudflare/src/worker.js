@@ -2479,7 +2479,10 @@ export class ConversationSession {
     if (cmd === "emosi") {
       const rows = EMOTIONS.map((e) => [e, state.emotions[e] || 0]).sort((a, b) => b[1] - a[1])
         .map(([e, v]) => `${EMOTION_ID[e] || e} ${bar(v)} ${pct(v)}`);
-      return `🎭 Emosi aktif Dira\n\n${rows.join("\n")}\n\nMood: ${state.mood.toFixed(2)}\nEnergi: ${pct(state.energy)} · Kebutuhan sosial: ${pct(state.social_need)}\n\nEmosi meluruh sendiri seiring waktu; yang di atas adalah sisa yang masih aktif sekarang.`;
+      const desire = state.body?.desire ?? 0;
+      const dDelta = state.desire_delta || 0;
+      const dArrow = dDelta > 0.03 ? " (baru naik)" : dDelta < -0.03 ? " (baru direm)" : "";
+      return `🎭 Emosi aktif Dira\n\n${rows.join("\n")}\n\nHasrat seksual ${bar(desire)} ${pct(desire)}${dArrow}\nMood: ${state.mood.toFixed(2)}\nEnergi: ${pct(state.energy)} · Kebutuhan sosial: ${pct(state.social_need)}\n\nEmosi dan hasrat meluruh sendiri seiring waktu; yang di atas adalah sisa yang masih aktif sekarang.`;
     }
     if (cmd === "ingatan") {
       const { results } = await this.env.DB.prepare(
