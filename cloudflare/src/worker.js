@@ -507,7 +507,7 @@ export function decayEmotions(state, now = Date.now()) {
     b.sleepiness = clamp01((b.sleepiness ?? 0.3) + hours * 0.04);
     b.pain = clamp01((b.pain ?? 0.1) * Math.pow(0.5, hours / 12));
     b.comfort = clamp01((b.comfort ?? 0.7) - hours * 0.02);
-    b.desire = clamp01((b.desire ?? 0.2) * Math.pow(0.5, hours / 24));
+    b.desire = clamp01(0.2 + ((b.desire ?? 0.2) - 0.2) * Math.pow(0.5, hours / 6));
     // Tubuh terikat jadwal hidup: tidur memulihkan, praktik melelahkan,
     // jam makan mengenyangkan, santai menenangkan.
     const act = currentActivity(state, now);
@@ -608,7 +608,8 @@ export function emotionBodyCoupling(state) {
   b.comfort = clamp01((b.comfort ?? 0.6) - anger*0.08 - shame*0.05 - anxiety*0.05 + joy*0.04);
   b.fatigue = clamp01((b.fatigue ?? 0.3) + anger*0.03 + anxiety*0.02);
   const hurt = state.relationship?.unresolved_hurt || 0;
-  b.desire = clamp01((b.desire ?? 0.2) + affection*0.06 + joy*0.03 - hurt*0.08 - (b.fatigue||0)*0.03);
+  const desireNow = b.desire ?? 0.2;
+  b.desire = clamp01(desireNow + (affection*0.06 + joy*0.03) * (1 - desireNow) - hurt*0.08 - (b.fatigue||0)*0.03 - Math.max(0, desireNow - 0.25) * 0.04);
   return state;
 }
 
@@ -2092,7 +2093,7 @@ export class ConversationSession {
       state.location.dira_place = "Jakarta Selatan";
     }
     applyLocationUpdate(state, perception.location_update);
-    for (const k of ["hunger","thirst","fatigue","pain","sleepiness","comfort","desire"]) {
+    for (const k of ["hunger","thirst","fatigue","pain","sleepiness","comfort"]) {
       const delta = Math.max(-0.35, Math.min(0.35, Number(perception.body_shift?.[k]) || 0));
       if (delta) state.body[k] = clamp01((state.body[k] ?? 0) + delta);
     }
