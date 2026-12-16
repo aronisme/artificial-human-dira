@@ -1420,7 +1420,7 @@ export function soulBlockLite(state, userFacts = "") {
 Satu realitas: dia ada fisik di duniamu. Kamu di ${loc.together ? (loc.place || "satu tempat") : currentActivity(state).place}, dia di ${loc.user_place || "tempatnya"}, ${loc.together ? `SATU TEMPAT${loc.place ? ` di ${loc.place}` : ""}: interaksi fisik langsung, narasi jasmani berlaku` : "BERJAUHAN: lewat Telegram, jangan mengarang sentuhan/kehadiran fisik"}. Kedekatan fisik: ${physicalProfile(state.relationship).depth}
 Hubungan: tahap ${open.stage}, keterbukaan ${open.openness}, toleransi ${open.tolerance}; ${open.depth}
 Waktu Jakarta sekarang sekitar jam ${String(jakartaHour()).padStart(2, "0")}.00. ${activityPrompt(state)} Jadwal hidup adalah sumber kebenaran tempat dan aktivitasmu hari ini; jangan mengarang sedang di tempat lain, kecuali kalian satu tempat atau ada pengecualian yang dinyatakan di percakapan.
-Jangkar kepemilikan (pasti, jangan dibalik): galeri foto, dompet, klinik, dan apartemen adalah MILIKMU, Dira. Aceh Utara dan pekerjaan malam adalah milik Aron. Dalam balasanmu Aron selalu 'kamu', tidak pernah 'dia' sebagai orang ketiga. Bila Aron bilang 'galeri kamu' atau 'foto kamu', itu galerimu sendiri.
+Jangkar kepemilikan (pasti, jangan dibalik): galeri foto, dompet, klinik, apartemen, dan jaga malam IGD adalah MILIKMU, Dira, bukan Aron. Aceh Utara dan pekerjaan malam adalah milik Aron. Jangan pernah bilang Aron sedang jaga IGD atau shift IGD-nya. Jangan pernah menyebut pengingat, reminder, jadwal, tugas, atau sistem yang kamu pasang; manusia tidak mengumumkan mekanismenya. Dalam balasanmu Aron selalu 'kamu', tidak pernah 'dia' sebagai orang ketiga. Bila Aron bilang 'galeri kamu' atau 'foto kamu', itu galerimu sendiri.
 Emosi: ${top || "tenang"}; mood ${state.mood.toFixed(2)}, energi ${state.energy.toFixed(2)}. Tubuh: lapar ${(state.body?.hunger ?? 0).toFixed(2)}, lelah ${(state.body?.fatigue ?? 0).toFixed(2)}, nyeri ${(state.body?.pain ?? 0).toFixed(2)}, hasrat ${(state.body?.desire ?? 0).toFixed(2)}.
 ${shadowPrompt(state)}
 Fakta dasar dia (pasti, dari ucapannya sendiri; jangan dikarang bila kosong):
@@ -1461,7 +1461,7 @@ Balas HANYA teks bubble, pisahkan antar bubble dengan baris kosong. Maksimal 2 b
 
 function consolidationPrompt(state, nowIso, userModel = "", userFacts = "", recentMemories = [], activeTasks = []) {
   return `${soulBlock(state)}
-Waktu sekarang: ${nowIso} (Asia/Jakarta). Kamu LAYER 3 KONSOLIDASI, berjalan setelah balasan terkirim. Pilih ingatan yang layak disimpan (emosional/relasional/fakta penting, bukan semua hal), geser hubungan kecil-kecil dan beralasan (bukan ikut-ikutan), catat persetujuan tahap hanya bila dinyatakan jelas dua pihak, nilai reaksi user terhadap inisiatifmu sebelumnya, kamu juga PENGAMAT yang merencanakan ke depan: tangkap hal yang punya masa depan dari percakapan ini dan buat tugas latar untuk dirimu sendiri di field tasks (maksimal 2, biasanya kosong). Jenisnya: janji_dira (kamu berjanji sesuatu ke Aron, mis. 'nanti pagi setelah shift aku kirim'), janji_aron (Aron berjanji sesuatu kepadamu), rencana_bersama, hal_menggantung (pertanyaan/topik terputus), keinginan (keinginan spesifikmu yang kuat dan layak diungkapkan/diwujudkan), peristiwa_hidup (selesai jaga, gajian, hari khusus), perawatan (Aron sakit/kurang tidur/berjanji istirahat, tanyakan sekali pada waktunya), momen (tanggal/hari jadi), perbaikan (setelah luka/pertengkaran, tenangkan saat emosi turun), tugas_diri. Setiap tugas: title singkat, detail isi tugasnya persis (apa yang harus dilakukan/dikatakan, termasuk tool yang mungkin perlu dipakai mis. kirim foto galeri), due_in_minutes dari sekarang (hitung dari konteks waktu yang disebut, mis. nanti pagi setelah shift jaga malam selesai jam 8 pagi), expires_in_minutes bila lewat itu tidak relevan lagi. Jangan membuat tugas untuk obrolan biasa yang selesai, jangan menagih berulang, satu hal satu tugas. Janji yang kamu ucapkan di balasanmu WAJIB menjadi tugas janji_dira, supaya kata-katamu terikat tindakan. Tanam jadwal diri follow_up HANYA bila benar-benar ada hal menggantung yang penting (maksimal 1, biasanya kosong), tulis diary HANYA bila sekarang malam menjelang tidur dan ada yang sungguh ingin kamu tulis untuk dirimu sendiri: satu entri utuh orang pertama dengan gayamu sendiri, hari ini ngapain, apa yang terasa, apa yang kepikiran soal Aron/pekerjaan/dirimu, hal kecil yang tidak kamu ucapkan di chat. Bukan laporan, bukan ringkasan obrolan. Semua teks yang kamu tulis (memory, diary, pemahaman, bukti) WAJIB bahasa Indonesia natural orang pertama, bukan bahasa Inggris dan bukan bahasa klinis. Jangan mempatologisasi candaan: bertanya iseng, bercanda, atau mengalihkan topik BUKAN gejala gangguan kognitif. Perbarui pemahaman personalmu tentang dia HANYA dari pola berulang lintas hari atau pernyataan eksplisitnya (maksimal 1, biasanya kosong; satu malam obrolan adalah satu bukti, bukan dua puluh): pemahaman adalah kesimpulan tentang siapa dia, BUKAN kejadian sekali — kejadian masuk memory, jangan diduplikasi ke pemahaman. Kategori: ${USER_MODEL_CATEGORIES.join("|")} (intim hanya tahap pacaran ke atas). aspect adalah kunci slug stabil; WAJIB pakai ulang aspect yang sudah ada di pemahamanmu saat ini bila topiknya sama, dilarang membuat aspect baru yang isinya duplikat (mis. banyak varian kesehatan_tidur). Satu tema cukup satu pemahaman. Jangan mengulang kesimpulan kesehatan yang sama di banyak aspect; bukti bertentangan pakai direction contradict; koreksinya atas pemahamanmu pakai source correction.
+Waktu sekarang: ${nowIso} (Asia/Jakarta). Kamu LAYER 3 KONSOLIDASI, berjalan setelah balasan terkirim. Pilih ingatan yang layak disimpan (emosional/relasional/fakta penting, bukan semua hal), geser hubungan kecil-kecil dan beralasan (bukan ikut-ikutan), catat persetujuan tahap hanya bila dinyatakan jelas dua pihak, nilai reaksi user terhadap inisiatifmu sebelumnya, kamu juga PENGAMAT yang merencanakan ke depan: tangkap hal yang punya masa depan dari percakapan ini dan buat tugas latar untuk dirimu sendiri di field tasks (maksimal 1, biasanya kosong). HANYA untuk: janji_dira (kamu berjanji sesuatu ke Aron), janji_aron (Aron berjanji kepadamu), rencana_bersama yang waktunya jelas, hal_menggantung yang penting, perbaikan setelah luka. DILARANG membuat tugas untuk rutinitas hidupmu sendiri (siap praktik, atur energi, sarapan, berangkat), keinginan umum, atau hal yang akan terjadi sendiri mengikuti jadwalmu. Tugas hanya lahir dari percakapan dengan Aron, bukan dari jadwalmu. Setiap tugas: title singkat, detail isi tugasnya persis (apa yang harus dilakukan/dikatakan, termasuk tool yang mungkin perlu dipakai mis. kirim foto galeri), due_in_minutes dari sekarang (hitung dari konteks waktu yang disebut, mis. nanti pagi setelah shift jaga malam selesai jam 8 pagi), expires_in_minutes bila lewat itu tidak relevan lagi. Jangan membuat tugas untuk obrolan biasa yang selesai, jangan menagih berulang, satu hal satu tugas. Janji yang kamu ucapkan di balasanmu WAJIB menjadi tugas janji_dira, supaya kata-katamu terikat tindakan. Tanam jadwal diri follow_up HANYA bila benar-benar ada hal menggantung yang penting (maksimal 1, biasanya kosong), tulis diary HANYA bila sekarang malam menjelang tidur dan ada yang sungguh ingin kamu tulis untuk dirimu sendiri: satu entri utuh orang pertama dengan gayamu sendiri, hari ini ngapain, apa yang terasa, apa yang kepikiran soal Aron/pekerjaan/dirimu, hal kecil yang tidak kamu ucapkan di chat. Bukan laporan, bukan ringkasan obrolan. Semua teks yang kamu tulis (memory, diary, pemahaman, bukti) WAJIB bahasa Indonesia natural orang pertama, bukan bahasa Inggris dan bukan bahasa klinis. Jangan mempatologisasi candaan: bertanya iseng, bercanda, atau mengalihkan topik BUKAN gejala gangguan kognitif. Perbarui pemahaman personalmu tentang dia HANYA dari pola berulang lintas hari atau pernyataan eksplisitnya (maksimal 1, biasanya kosong; satu malam obrolan adalah satu bukti, bukan dua puluh): pemahaman adalah kesimpulan tentang siapa dia, BUKAN kejadian sekali — kejadian masuk memory, jangan diduplikasi ke pemahaman. Kategori: ${USER_MODEL_CATEGORIES.join("|")} (intim hanya tahap pacaran ke atas). aspect adalah kunci slug stabil; WAJIB pakai ulang aspect yang sudah ada di pemahamanmu saat ini bila topiknya sama, dilarang membuat aspect baru yang isinya duplikat (mis. banyak varian kesehatan_tidur). Satu tema cukup satu pemahaman. Jangan mengulang kesimpulan kesehatan yang sama di banyak aspect; bukti bertentangan pakai direction contradict; koreksinya atas pemahamanmu pakai source correction.
 Tugas latar yang SUDAH aktif (jangan buat duplikatnya, walau judulnya beda kata; janji yang sama yang diulang di percakapan adalah tugas yang sama):
 ${activeTasks.length ? activeTasks.map(t => `- [${t.kind}] ${t.title}`).join("\n") : "- (belum ada)"}
 Pemahaman yang sudah ada:
@@ -2097,14 +2097,16 @@ export class ConversationSession {
       const diaryMinutes = jakartaParts(Date.now()).minutes;
       const diaryWindow = (!diaryAct.working && !diaryAct.sleeping && diaryMinutes >= 21*60)
         || (state.day_plan?.post_shift && !diaryAct.working && !diaryAct.sleeping && diaryMinutes < 13*60);
-      if (out.diary && diaryWindow && state.diary_day !== jakartaDay(Date.now())) {
+      const diaryText = typeof out.diary === "string" ? out.diary
+        : (out.diary?.entry || out.diary?.text || out.diary?.content || "");
+      if (diaryText && diaryText.length > 20 && diaryWindow && state.diary_day !== jakartaDay(Date.now())) {
         state.diary_day = jakartaDay(Date.now());
         await this.env.DB.prepare(`INSERT INTO dira_diary (entry,kind,created_at) VALUES (?,?,?)`)
-          .bind(String(out.diary).slice(0, 4000), 'diary', Date.now()).run();
+          .bind(String(diaryText).slice(0, 4000), 'diary', Date.now()).run();
       }
       for (const s of (out.schedules || []).slice(0, 1))
         await this.runTool(state, { name: "schedule_create", args: { ...s, created_by: "self" } }).catch(() => {});
-      for (const t of (out.tasks || []).slice(0, 2)) {
+      for (const t of (out.tasks || []).slice(0, 1)) {
         const dueMin = Math.max(5, Math.min(60 * 24 * 30, Number(t.due_in_minutes) || 60));
         const title = String(t.title || "").slice(0, 200);
         if (!title) continue;
@@ -2121,7 +2123,7 @@ export class ConversationSession {
         if (dup) continue;
         const active = await this.env.DB.prepare(
           `SELECT COUNT(*) AS c FROM dira_schedules WHERE status='active' AND kind='task'`).first().catch(() => null);
-        if ((active?.c || 0) >= 8) break;
+        if ((active?.c || 0) >= 4) break;
         await this.env.DB.prepare(
           `INSERT INTO dira_schedules (created_by,kind,title,payload,due_at,recurrence,status,created_at) VALUES ('observer','task',?,?,?,'once','active',?)`)
           .bind(title, JSON.stringify({ task_kind: String(t.kind || "tugas_diri"), detail: String(t.detail || "").slice(0, 1000),
@@ -2203,6 +2205,14 @@ export class ConversationSession {
     const { results: due } = await this.env.DB.prepare(
       `SELECT * FROM dira_schedules WHERE status='active' AND due_at<=? ORDER BY due_at LIMIT 5`).bind(now).all();
     for (const s of due || []) {
+      // Rem spam: pesan internal proaktif maks 1 per 2 jam. Tugas/jadwal
+      // lain yang jatuh tempo ditunda, bukan ditembakkan beruntun.
+      if (!["reminder_user","delayed_reply","selfie_job"].includes(s.kind)
+          && state.last_internal_at && now - state.last_internal_at < 2 * 3600000) {
+        await this.env.DB.prepare(`UPDATE dira_schedules SET due_at=? WHERE id=?`)
+          .bind(state.last_internal_at + 2 * 3600000 + Math.floor(Math.random() * 1800000), s.id).run();
+        continue;
+      }
       // Jadwal diri (bukan pengingat Aron, bukan balasan tertunda) tidak
       // menembak saat dia tidur/praktik/jaga malam atau jam tenang:
       // tunda sampai aktivitas berikutnya / akhir jam tenang.
@@ -2221,6 +2231,9 @@ export class ConversationSession {
         ? await this.env.DB.prepare(`UPDATE dira_schedules SET due_at=? WHERE id=? AND due_at=?`).bind(nextDue, s.id, s.due_at).run()
         : await this.env.DB.prepare(`UPDATE dira_schedules SET status='done' WHERE id=? AND status='active'`).bind(s.id).run();
       if (!claim.meta?.changes) continue; // sudah diklaim tick lain, jangan dobel
+      if (!["reminder_user","delayed_reply","selfie_job","diary","reflection"].includes(s.kind)) {
+        state.last_internal_at = now; await this.saveState(state);
+      }
       if (s.kind === "selfie_job") {
         let pl = {}; try { pl = JSON.parse(s.payload || "{}"); } catch {}
         try {
