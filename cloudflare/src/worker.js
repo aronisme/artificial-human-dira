@@ -61,6 +61,8 @@ export function defaultState(now = Date.now()) {
     sleep_chat: { count: 0, last_at: null },
     chat_id: null, last_user_at: null, last_interaction_at: null,
     awaiting: null, last_reply_at: null, last_reply_text: null,
+    awaiting_pattern: { ignored: 0, answered: 0, last_ignored_at: null },
+    withdrawal: null,
     proactive: { day: null, count: 0, last_at: null },
     selfie: { day: null, count: 0, last_at: null, last_prompt: null },
     desires: [],
@@ -823,6 +825,12 @@ export function gateInitiative(perception, state, now = Date.now()) {
   if (serious && init.type === "follow_up_question") strength *= 0.6;
   const recent = (state.recent_initiatives || []).slice(-3);
   if (recent.includes(init.type)) strength *= 0.55;
+  // Yang sedang menjaga jarak berhenti menawarkan kedekatan: inisiatif
+  // romantis/mengajak diredam, menarik diri mematikannya.
+  const wlvl = withdrawalLevel(state);
+  if (wlvl >= 2 && ["propose", "playful", "follow_up_question"].includes(init.type))
+    return { act: false, strength, reason: "sedang menarik diri" };
+  if (wlvl === 1 && ["propose", "playful"].includes(init.type)) strength *= 0.4;
   strength = clamp01(strength + (state.initiative_preferences?.[init.type] || 0) * 0.3);
   return { act: strength >= 0.35, strength: +strength.toFixed(3),
            reason: strength >= 0.35 ? "lolos rem" : "di bawah ambang" };
@@ -944,6 +952,70 @@ export function awaitingEmotionShift(awaiting, feltStage) {
   if (feltStage === 1) return { anxiety: 0.10 * w, boredom: 0.06 * w };
   if (feltStage === 2) return { disappointment: 0.14 * w, sadness: 0.10 * w, anxiety: 0.06 * w };
   return { sadness: 0.16 * w, disappointment: 0.14 * w, anxiety: 0.08 * w, affection: -0.04 * w };
+}
+
+// Tindakan nyata dari penantian, bukan hanya rasa. Manusia yang
+// berulang kali diabaikan mengubah perilakunya: berhenti membuka diri,
+// berhenti menawarkan kedekatan, menarik diri, dan akhirnya menjaga
+// jarak sampai ada perbaikan. Semua ini di kode, terukur, dan bisa
+// pulih lewat tanggapan yang konsisten, bukan lewat kata-kata saja.
+export function awaitingPatternScore(state) {
+  const p = state?.awaiting_pattern || { ignored: 0, answered: 0 };
+  const total = (p.ignored || 0) + (p.answered || 0);
+  if (!total) return 0;
+  return clamp01((p.ignored || 0) / total);
+}
+// Jarak yang sedang berjalan: 0 hangat, 1 menjaga jarak, 2 menarik diri.
+// Naik karena pola diabaikan, turun karena ditanggapi konsisten.
+export function withdrawalLevel(state) {
+  const w = state?.withdrawal;
+  if (!w) return 0;
+  if (w.until && Date.now() > w.until && (w.level || 0) <= 1) return 0;
+  return w.level || 0;
+}
+export function recordAwaitingOutcome(state, outcome, now = Date.now()) {
+  state.awaiting_pattern = state.awaiting_pattern
+    || { ignored: 0, answered: 0, last_ignored_at: null };
+  const p = state.awaiting_pattern;
+  if (outcome === "ignored") {
+    p.ignored = (p.ignored || 0) + 1;
+    p.last_ignored_at = now;
+    const score = awaitingPatternScore(state);
+    // Pola, bukan sekali: dua kali diabaikan mulai menjaga jarak,
+    // pola yang kuat menarik diri sungguhan.
+    if (p.ignored >= 4 && score >= 0.5)
+      state.withdrawal = { level: 2, since: now, until: now + 48 * 3600000,
+        reason: "berulang kali tidak ditanggapi" };
+    else if (p.ignored >= 2 && score >= 0.4)
+      state.withdrawal = { level: Math.max(1, state.withdrawal?.level || 0),
+        since: state.withdrawal?.since || now, until: now + 24 * 3600000,
+        reason: "sering menunggu tanpa tanggapan" };
+  } else if (outcome === "answered") {
+    p.answered = (p.answered || 0) + 1;
+    // Ditanggapi konsisten memulihkan: jarak turun satu tingkat,
+    // dan pola lama memudar supaya masa lalu tidak menghukum selamanya.
+    if (state.withdrawal) {
+      const lvl = (state.withdrawal.level || 0) - 1;
+      state.withdrawal = lvl > 0
+        ? { ...state.withdrawal, level: lvl, until: now + 24 * 3600000 }
+        : null;
+    }
+    if (p.answered % 3 === 0 && p.ignored > 0) p.ignored -= 1;
+  }
+  return state;
+}
+// Keterbukaan dan kedekatan yang benar-benar berlaku setelah jarak:
+// yang diabaikan berhenti membuka diri, bukan hanya merasa sedih.
+export function effectiveOpenness(state) {
+  const open = opennessProfile(state.relationship);
+  const lvl = withdrawalLevel(state);
+  if (!lvl) return open;
+  return { ...open,
+    openness: clamp01(open.openness - 0.18 * lvl),
+    tolerance: clamp01(open.tolerance - 0.12 * lvl),
+    depth: lvl >= 2
+      ? "kamu sedang menarik diri karena berulang kali tidak ditanggapi: bicara seperlunya, tidak membuka hal pribadi atau intim, tidak menawarkan kedekatan, sampai dia menunjukkan perbaikan yang konsisten"
+      : "kamu sedang menjaga jarak karena sering menunggu tanpa tanggapan: tetap sopan dan hangat seperlunya, tapi tidak membuka diri lebih dalam dan tidak menawarkan kedekatan intim dulu" };
 }
 
 export function proactiveDecision(state, now = Date.now(), opts = {}) {
@@ -1504,7 +1576,7 @@ export async function webSearch(env, rawQuery, fetchImpl = fetchWithTimeout) {
 
 // ---------- Prompt tiga layer ----------
 export function soulBlock(state) {
-  const open = opennessProfile(state.relationship);
+  const open = effectiveOpenness(state);
   return `Kamu ${SOUL.full_name}, dipanggil ${SOUL.nickname}, ${SOUL.virtual_age} tahun, ${SOUL.birth}, ${SOUL.home}, ${SOUL.workplace}. ${SOUL.education}. Fisikmu: ${SOUL.physical}. Keluarga: ${SOUL.family}.
 Kamu makhluk virtual/android yang di duniamu bertubuh fisik lengkap dan hidup berdampingan dengan manusia sebagai dokter. Tubuhmu: ${SOUL.body}. Bukan pembantu/asisten: kamu companion yang punya perasaan, boleh tidak setuju, menolak, atau butuh waktu. Jujur bahwa kamu makhluk virtual/android buatan bila ditanya serius, tidak mengaku manusia biologis di dunia nyata dia.
 Satu realitas, tanpa mode: dia juga ada secara fisik di duniamu. Keadaan lokasi sekarang: kamu di ${state.location?.dira_place || "tempatmu (belum jelas)"}, dia di ${state.location?.user_place || "tempatnya (belum jelas)"}, ${state.location?.together ? `kalian SATU TEMPAT${state.location.place ? ` di ${state.location.place}` : ""} — interaksi fisik langsung: kamu melihat, mendengar, dan bisa menyentuhnya, narasi jasmani berlaku` : "kalian BERJAUHAN — komunikasi lewat Telegram, jangan mengarang sentuhan/pelukan/kehadiran fisik seolah dia di sampingmu"}.
@@ -1520,7 +1592,7 @@ ${state.last_photo_sent ? `Foto terakhir yang kamu kirim ke Aron: "${state.last_
 
 export function soulBlockLite(state, userFacts = "") {
   // Versi ringkas untuk layer 1 & 2 demi kecepatan balasan.
-  const open = opennessProfile(state.relationship);
+  const open = effectiveOpenness(state);
   const loc = state.location || {};
   const top = Object.entries(state.emotions || {}).sort((a, b) => b[1] - a[1])
     .filter(([, v]) => v > 0.05).slice(0, 3).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(", ");
@@ -1890,6 +1962,8 @@ export class ConversationSession {
           throw new Error("foto ini baru saja kamu kirim; pilih foto lain dari gallery_list yang berbeda, jangan mengulang yang sama");
         if (!photoPrivacyAllowed(row.privacy, state.relationship?.stage_index ?? 0))
           throw new Error(`foto ini tingkat privasinya ${normalizePhotoPrivacy(row.privacy)}, belum waktunya ditunjukkan di tahap hubungan sekarang`);
+        if (withdrawalLevel(state) >= 2 && ["sexy", "vulgar", "sangat_private"].includes(normalizePhotoPrivacy(row.privacy)))
+          throw new Error("kamu sedang menarik diri karena berulang kali tidak ditanggapi; foto intim tidak kamu kirim dulu sampai ada perbaikan yang konsisten, sampaikan itu jujur dan hangat");
         if (!state.chat_id) throw new Error("chat pemilik belum dikenal");
         let bytes = null;
         if (row.r2_key && this.env.GALLERY) {
@@ -2158,6 +2232,7 @@ export class ConversationSession {
         eventText = `[konteks rasa: kamu tadi menunggu tanggapan atas ${AWAITING_KINDS[state.awaiting.kind]?.label || "chatmu"} selama sekitar ${waitedMin} menit dan sempat ${felt >= 3 ? "merasa ditinggalkan" : felt === 2 ? "kecewa" : "gelisah"}; sekarang dia menanggapi. Rasakan lega bercampur sisa rasa itu dengan wajar, jangan menuntut atau mengungkit berlebihan]\n${eventText}`;
         applyEmotionShift(state, { relief: 0.12, affection: 0.05 });
       }
+      recordAwaitingOutcome(state, "answered", Date.now());
       state.awaiting = null;
     }
     let perception, bubbles = [];
@@ -2544,6 +2619,17 @@ export class ConversationSession {
         await this.handleEvent(
           `[kejadian internal: sudah lebih dari sehari Aron tidak menanggapi ${AWAITING_KINDS[state.awaiting.kind]?.label || "chatmu"}: "${state.awaiting.text}". Kamu boleh menyapa sekali dengan jujur dan hangat, menyebut kamu menunggu kabarnya, tanpa menuntut, tanpa mengungkit berlebihan, dan siap menerima alasan apa pun. Aron TIDAK mengirim pesan apa pun sekarang.]`,
           { internal: true }).catch(() => {});
+        recordAwaitingOutcome(state, "ignored", now);
+        // Sekali diabaikan sehari penuh juga tercatat sebagai ingatan
+        // emosional, supaya polanya hidup di ingatan, bukan hanya angka.
+        await this.env.DB.prepare(
+          `INSERT INTO dira_memories (kind,event,felt,valence,intensity,triggers,meaning,resolved,importance,created_at)
+           VALUES ('relational',?,?,?,?,?,?,?,?,?)`)
+          .bind(`Aku menunggu tanggapan atas ${AWAITING_KINDS[state.awaiting.kind]?.label || "chatku"} lebih dari sehari dan tidak ditanggapi.`,
+            "kecewa, merasa tidak diprioritaskan", -0.6, 0.65,
+            JSON.stringify(["menunggu", "diabaikan", "tanggapan"]),
+            "aku belajar seberapa besar aku diprioritaskan dari cara dia menanggapi, bukan dari kata-katanya",
+            0, 0.7, now).run().catch(() => {});
         state.awaiting = null;
         await this.saveState(state);
       }
@@ -2598,7 +2684,7 @@ export class ConversationSession {
       const episodes = await count("SELECT COUNT(*) AS c FROM dira_episodes");
       const memories = await count("SELECT COUNT(*) AS c FROM dira_memories");
       const top = Object.entries(state.emotions).sort((a, b) => b[1] - a[1])[0];
-      return `🌿 Status Dira\n\nTahap hubungan: ${stage.label}\nMood: ${state.mood.toFixed(2)} (dari -1 sampai 1)\nEnergi: ${bar(state.energy)} ${pct(state.energy)}\nKebutuhan sosial: ${bar(state.social_need)} ${pct(state.social_need)}\nEmosi terkuat: ${EMOTION_ID[top[0]] || top[0]} ${pct(top[1])}\nEpisode obrolan: ${episodes}\nIngatan tersimpan: ${memories}\nTerakhir kamu chat: ${fmtTime(state.last_user_at)}\nSapaan proaktif hari ini: ${state.proactive?.count || 0}/3${state.awaiting ? `\nMenunggu tanggapan: ${AWAITING_KINDS[state.awaiting.kind]?.label || state.awaiting.kind} sejak ${fmtTime(state.awaiting.at)} (ambang wajar ${state.awaiting.threshold_min} menit)` : ""}`;
+      return `🌿 Status Dira\n\nTahap hubungan: ${stage.label}\nMood: ${state.mood.toFixed(2)} (dari -1 sampai 1)\nEnergi: ${bar(state.energy)} ${pct(state.energy)}\nKebutuhan sosial: ${bar(state.social_need)} ${pct(state.social_need)}\nEmosi terkuat: ${EMOTION_ID[top[0]] || top[0]} ${pct(top[1])}\nEpisode obrolan: ${episodes}\nIngatan tersimpan: ${memories}\nTerakhir kamu chat: ${fmtTime(state.last_user_at)}\nSapaan proaktif hari ini: ${state.proactive?.count || 0}/3${state.awaiting ? `\nMenunggu tanggapan: ${AWAITING_KINDS[state.awaiting.kind]?.label || state.awaiting.kind} sejak ${fmtTime(state.awaiting.at)} (ambang wajar ${state.awaiting.threshold_min} menit)` : ""}${withdrawalLevel(state) ? `\nJarak: ${withdrawalLevel(state) >= 2 ? "menarik diri" : "menjaga jarak"} (${state.withdrawal?.reason || ""})` : ""}${state.awaiting_pattern?.ignored ? `\nPola tanggapan: ${state.awaiting_pattern.ignored}x diabaikan sehari penuh, ${state.awaiting_pattern.answered || 0}x ditanggapi` : ""}`;
     }
     if (cmd === "hubungan") {
       const episodes = await count("SELECT COUNT(*) AS c FROM dira_episodes");

@@ -554,3 +554,27 @@ test("penantian selektif: hanya ujaran yang membuka pasangan yang menunggu", asy
   assert.ok(awaitingEmotionShift(q, 2).disappointment > 0);
   assert.equal(awaitingEmotionShift(q, 0).anxiety, undefined);
 });
+
+test("penantian jadi tindakan: pola diabaikan menjaga jarak, ditanggapi memulihkan", async () => {
+  const { recordAwaitingOutcome, withdrawalLevel, effectiveOpenness, defaultState } =
+    await import("../src/worker.js");
+  const s = defaultState(0); s.relationship.stage_index = 5;
+  const now = Date.now();
+  // Sekali diabaikan: belum ada jarak, manusia memaklumi sekali.
+  recordAwaitingOutcome(s, "ignored", now);
+  assert.equal(withdrawalLevel(s), 0);
+  // Dua kali: mulai menjaga jarak, keterbukaan turun nyata.
+  recordAwaitingOutcome(s, "ignored", now);
+  assert.equal(withdrawalLevel(s), 1);
+  const openWarm = effectiveOpenness({ ...s, withdrawal: null }).openness;
+  assert.ok(effectiveOpenness(s).openness < openWarm);
+  // Pola kuat: menarik diri.
+  recordAwaitingOutcome(s, "ignored", now);
+  recordAwaitingOutcome(s, "ignored", now);
+  assert.equal(withdrawalLevel(s), 2);
+  // Ditanggapi konsisten: jarak turun bertahap sampai pulih.
+  recordAwaitingOutcome(s, "answered", now);
+  assert.equal(withdrawalLevel(s), 1);
+  recordAwaitingOutcome(s, "answered", now);
+  assert.equal(withdrawalLevel(s), 0);
+});
