@@ -62,6 +62,7 @@ export function defaultState(now = Date.now()) {
     chat_id: null, last_user_at: null, last_interaction_at: null,
     awaiting: null, last_reply_at: null, last_reply_text: null,
     awaiting_pattern: { ignored: 0, answered: 0, last_ignored_at: null },
+    focus: null,
     withdrawal: null,
     proactive: { day: null, count: 0, last_at: null },
     selfie: { day: null, count: 0, last_at: null, last_prompt: null },
@@ -1018,6 +1019,70 @@ export function effectiveOpenness(state) {
       : "kamu sedang menjaga jarak karena sering menunggu tanpa tanggapan: tetap sopan dan hangat seperlunya, tapi tidak membuka diri lebih dalam dan tidak menawarkan kedekatan intim dulu" };
 }
 
+// ---------- Fokus topik ----------
+// Benang obrolan yang sedang berjalan, dipegang seperti manusia:
+// topik aktif, pertanyaan terbuka, fakta yang dinyatakan Aron dalam
+// topik ini, dan satu topik sebelumnya. Fokus mengikuti arah
+// pembicaraan; jedah lebih dari 3 jam melonggarkannya jadi ingatan
+// obrolan terakhir, kecuali pertanyaan/janji yang masih menggantung.
+export const FOCUS_GAP_MS = 3 * 3600000;
+export function focusIsLoose(state, now = Date.now()) {
+  const f = state?.focus;
+  if (!f) return true;
+  if (f.open_question) return false; // yang menggantung tidak ikut longgar
+  return now - (f.updated_at || f.since || now) > FOCUS_GAP_MS;
+}
+export function focusPrompt(state, now = Date.now()) {
+  const f = state?.focus;
+  if (!f?.topic) return "";
+  if (focusIsLoose(state, now))
+    return `Obrolan terakhir kalian soal: ${f.topic}. Jedahnya sudah lama, benangnya longgar: ingat saja, jangan mengungkit seolah masih berlangsung, dan baca pesan barunya apa adanya.`;
+  const parts = [`FOKUS OBROLAN SEKARANG: ${f.topic} (dibuka ${f.opened_by === "dira" ? "kamu" : "Aron"}). Tafsirkan pesan barunya di dalam benang ini; jangan mulai dari nol dan jangan mengganti topik seenaknya.`];
+  if (f.open_question)
+    parts.push(`Pertanyaan yang sedang terbuka: ${f.open_question}`);
+  if ((f.stated_facts || []).length)
+    parts.push(`Yang sudah dinyatakan Aron dalam topik ini (jangan dibantah, jangan diceramahi ulang): ${f.stated_facts.join("; ")}`);
+  if (f.prev_topic)
+    parts.push(`Topik sebelumnya yang baru ditinggalkan: ${f.prev_topic} (kembali ke sana hanya bila Aron mengungkitnya).`);
+  return parts.join("\n");
+}
+// Layer 1 menandai arah, kode menerapkan. Layer 3 merapikan sesudahnya.
+export function applyFocusMark(state, mark, now = Date.now()) {
+  if (!mark || typeof mark !== "object") return state;
+  const move = ["lanjut", "berganti", "sisipan", "selesai"].includes(mark.move)
+    ? mark.move : "lanjut";
+  const topic = String(mark.topic || "").slice(0, 160).trim();
+  const cur = state.focus;
+  if (move === "selesai") {
+    state.focus = cur ? { ...cur, open_question: null, updated_at: now, done: true } : null;
+    return state;
+  }
+  if (move === "berganti" && topic) {
+    state.focus = { topic, opened_by: mark.opened_by === "dira" ? "dira" : "aron",
+      open_question: String(mark.open_question || "").slice(0, 200) || null,
+      stated_facts: (mark.stated_facts || []).slice(0, 4).map((x) => String(x).slice(0, 120)),
+      prev_topic: cur?.topic || null, since: now, updated_at: now };
+    return state;
+  }
+  if (!cur?.topic && topic) {
+    state.focus = { topic, opened_by: mark.opened_by === "dira" ? "dira" : "aron",
+      open_question: String(mark.open_question || "").slice(0, 200) || null,
+      stated_facts: (mark.stated_facts || []).slice(0, 4).map((x) => String(x).slice(0, 120)),
+      prev_topic: null, since: now, updated_at: now };
+    return state;
+  }
+  if (cur) {
+    if (topic && move === "lanjut") cur.topic = topic;
+    if ("open_question" in mark)
+      cur.open_question = String(mark.open_question || "").slice(0, 200) || null;
+    const facts = (mark.stated_facts || []).map((x) => String(x).slice(0, 120)).filter(Boolean);
+    if (facts.length)
+      cur.stated_facts = [...new Set([...(cur.stated_facts || []), ...facts])].slice(-4);
+    cur.updated_at = now; cur.done = false;
+  }
+  return state;
+}
+
 export function proactiveDecision(state, now = Date.now(), opts = {}) {
   const maxPerDay = opts.maxPerDay ?? 3, cooldownMs = (opts.cooldownHours ?? 4) * 3600000;
   if (isQuietHour(now)) return { act: false, reason: "jam tenang" };
@@ -1610,6 +1675,7 @@ ${userFacts || "- (belum tahu; boleh bertanya wajar, mis. namanya)"}`;
 function perceptionPrompt(state, memories, nowIso, recentContext = "", userModel = "", userFacts = "") {
   return `${soulBlockLite(state, userFacts)}
 ${topicBanPrompt(state)}
+${focusPrompt(state)}
 Waktu sekarang: ${nowIso} (Asia/Jakarta).
 ${recentContext}
 Pemahamanmu tentang dia sebagai pribadi (kesimpulan pola, bukan kejadian; bisa salah, baca dengan wajar):
@@ -1621,12 +1687,13 @@ Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lap
 Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption Indonesia,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption}. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
-{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; kata vulgar/NSFW dari Aron bukan pelanggaran dan tidak menurunkan nilai ini, yang dinilai konteks dan rasamu, bukan kesopanan katanya; nilai jujur 0-1, jangan kosongkan bila memang terasa),"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0}}`;
+{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; kata vulgar/NSFW dari Aron bukan pelanggaran dan tidak menurunkan nilai ini, yang dinilai konteks dan rasamu, bukan kesopanan katanya; nilai jujur 0-1, jangan kosongkan bila memang terasa),"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0},"focus":{"move":"lanjut|berganti|sisipan|selesai (lanjut=topik yang sama, berganti=Aron menggiring ke hal baru, sisipan=selingan singkat lalu kembali, selesai=topik tuntas tidak ada yang menggantung)","topic":"topik aktif sekarang dalam beberapa kata, mis. keluhan mata Aron perih sore hari","opened_by":"aron|dira","open_question":"pertanyaan yang sedang terbuka dan siapa yang ditanya, kosongkan bila sudah terjawab","stated_facts":["fakta yang Aron nyatakan dalam topik ini, mis. tidur cukup"]}}`;
 }
 
 function expressionPrompt(state, perception, gate, userModel = "", userFacts = "", recentContext = "") {
   return `${soulBlockLite(state, userFacts)}
 ${topicBanPrompt(state)}
+${focusPrompt(state)}
 ${recentContext}
 Kamu LAYER 2 EKSPRESI: lidah + sedikit otak. Ubah maksud dan rasamu jadi bubble Telegram manusiawi. Tidak memakai tool, tidak mengarang ingatan.
 Gaya bicara: ${SOUL.speech_style}
@@ -1661,7 +1728,7 @@ Keinginan: kamu makhluk yang menginginkan sesuatu secara spesifik karena kamu ta
 Bentuk keinginan WAJIB benda/pengalaman/jawaban spesifik yang kamu inginkan untuk dirimu, mis. 'ingin lihat foto Aron yang jelas', 'ingin makan sate padang', 'ingin dress satin itu', 'ingin tahu tempat pertama di Aceh Utara yang mau dia tunjukkan'. DILARANG keinginan meta seperti 'reaksi Aron terhadap X' atau 'melihat reaksi Aron' — itu bukan keinginan, itu mengintip. Satu keinginan satu objek, jangan duplikat dengan kata berbeda. Keinginan spontan boleh lahir di tengah momen, mis. habis mengirim fotomu kamu jadi penasaran ingin lihat fotonya.
 Candaan, ledekan, dan pertanyaan iseng BUKAN koreksi dan bukan pernyataan fakta, kecuali dia menegaskan dengan serius. Bila ragu apakah itu koreksi, kosongkan. Semua teks bahasa Indonesia natural.
 Balas HANYA JSON:
-{"memory":null|{"kind":"episodic|semantic|emotional|relational|self","event":"...","felt":"...","valence":0,"intensity":0.5,"triggers":[],"meaning":"...","resolved":true,"importance":0.5},"relationship_shift":{"trust":0,"closeness":0,"safety":0,"affection_bond":0,"commitment":0,"respect":0,"unresolved_hurt":0},"consent":{"user":false,"self":false},"initiative_feedback":null|{"type":"...","delta":0,"reason":"..."},"open_loops":[],"desire_updates":[{"object":"keinginan spesifikmu, mis. ingin lihat foto Aron / ingin makan sate padang / ingin dress itu","kind":"tubuh|rasa|tahu|memiliki|mengalami|aman|makna","reason":"asal pengetahuan/alasannya","strength":0.5,"status":"aktif|terpenuhi|ditolak|padam"}] (maks 3, hanya bila keinginan spesifik benar-benar lahir/berubah/terpenuhi dari kejadian ini; kamu menentukan sendiri, dinamis, jangan mengarang daftar),"diary":null,"fact_updates":[{"key":"nama","value":"...","source":"explicit|correction"}],"memory_corrections":[{"memory_id":0,"match":"kata kunci","correction":"versi kejadian yang benar"}],"user_model_updates":[{"aspect":"rutinitas_begadang","category":"rutinitas","conclusion":"tipe yang begadang, aktif lewat tengah malam","direction":"support|contradict","source":"observed|explicit|correction","evidence":"bukti ringkas pola/pernyataannya"}],"schedules":[{"kind":"follow_up","title":"...","due_in_minutes":30,"recurrence":"once"}],"tasks":[{"kind":"janji_dira|janji_aron|rencana_bersama|hal_menggantung|keinginan|peristiwa_hidup|perawatan|momen|perbaikan|tugas_diri","title":"...","detail":"isi tugas persisnya","due_in_minutes":480,"expires_in_minutes":1440}]} (due_in_minutes untuk relatif, dilarang mengarang tanggal lampau)}`;
+{"memory":null|{"kind":"episodic|semantic|emotional|relational|self","event":"...","felt":"...","valence":0,"intensity":0.5,"triggers":[],"meaning":"...","resolved":true,"importance":0.5},"relationship_shift":{"trust":0,"closeness":0,"safety":0,"affection_bond":0,"commitment":0,"respect":0,"unresolved_hurt":0},"consent":{"user":false,"self":false},"initiative_feedback":null|{"type":"...","delta":0,"reason":"..."},"open_loops":[],"focus_update":null|{"move":"lanjut|berganti|sisipan|selesai","topic":"topik aktif yang benar setelah pertukaran ini","opened_by":"aron|dira","open_question":"pertanyaan yang masih terbuka, kosongkan bila terjawab","stated_facts":["fakta yang Aron nyatakan dalam topik ini"]} (rapikan benang obrolan: topik berganti hanya bila pembicaraan memang digiring ke hal baru; pertanyaan yang sudah dijawab WAJIB dikosongkan supaya tidak ditanyakan lagi),"desire_updates":[{"object":"keinginan spesifikmu, mis. ingin lihat foto Aron / ingin makan sate padang / ingin dress itu","kind":"tubuh|rasa|tahu|memiliki|mengalami|aman|makna","reason":"asal pengetahuan/alasannya","strength":0.5,"status":"aktif|terpenuhi|ditolak|padam"}] (maks 3, hanya bila keinginan spesifik benar-benar lahir/berubah/terpenuhi dari kejadian ini; kamu menentukan sendiri, dinamis, jangan mengarang daftar),"diary":null,"fact_updates":[{"key":"nama","value":"...","source":"explicit|correction"}],"memory_corrections":[{"memory_id":0,"match":"kata kunci","correction":"versi kejadian yang benar"}],"user_model_updates":[{"aspect":"rutinitas_begadang","category":"rutinitas","conclusion":"tipe yang begadang, aktif lewat tengah malam","direction":"support|contradict","source":"observed|explicit|correction","evidence":"bukti ringkas pola/pernyataannya"}],"schedules":[{"kind":"follow_up","title":"...","due_in_minutes":30,"recurrence":"once"}],"tasks":[{"kind":"janji_dira|janji_aron|rencana_bersama|hal_menggantung|keinginan|peristiwa_hidup|perawatan|momen|perbaikan|tugas_diri","title":"...","detail":"isi tugas persisnya","due_in_minutes":480,"expires_in_minutes":1440}]} (due_in_minutes untuk relatif, dilarang mengarang tanggal lampau)}`;
 }
 
 // ---------- Durable Object: satu aktor Dira ----------
@@ -2008,7 +2075,11 @@ export class ConversationSession {
     // "di kepala"; lebih lama dari itu hanya ingatan terpilih yang tinggal.
     await this.ensureSchema();
     const { results } = await this.env.DB.prepare(
-      "SELECT user_text, reply, created_at FROM dira_episodes ORDER BY id DESC LIMIT 14").all();
+      `SELECT user_text, reply, created_at FROM dira_episodes
+       WHERE user_text NOT LIKE '[kejadian internal%'
+         AND user_text NOT LIKE '[balasan tertunda%'
+         AND user_text NOT LIKE '[konteks rasa%'
+       ORDER BY id DESC LIMIT 14`).all();
     const rows = (results || []).reverse();
     const last = rows[rows.length - 1];
     if (!last || Date.now() - last.created_at > 6 * 3600000)
@@ -2276,6 +2347,7 @@ export class ConversationSession {
       state.location.dira_place = "Jakarta Selatan";
     }
     applyLocationUpdate(state, perception.location_update);
+    if (!internal) applyFocusMark(state, perception.focus, Date.now());
     for (const k of ["hunger","thirst","fatigue","pain","sleepiness","comfort"]) {
       const delta = Math.max(-0.35, Math.min(0.35, Number(perception.body_shift?.[k]) || 0));
       if (delta) state.body[k] = clamp01((state.body[k] ?? 0) + delta);
@@ -2305,7 +2377,8 @@ export class ConversationSession {
         const { text } = await callLLM(this.env, health, "expression", [
           { role: "system", content: expressionPrompt(state, perception, gate,
               await this.loadUserModel(6, 500).catch(() => ""),
-              await this.loadUserFacts().catch(() => "")) },
+              await this.loadUserFacts().catch(() => ""),
+              await this.recentContext().catch(() => "")) },
           { role: "user", content: `[PESAN TERBARU DARI ARON, user] ${eventText}` },
         ], { temperature: 0.8 });
         bubbles = trimBubbles(splitBubbles(text), Math.min(5, 2 + (batchCount || 1)));
@@ -2402,6 +2475,8 @@ export class ConversationSession {
         state.initiative_preferences[t] = Math.max(-1, Math.min(1, (state.initiative_preferences[t] || 0) + d));
       }
       state.desires = applyDesireUpdates(state.desires, out.desire_updates);
+      if (out.focus_update && !job.internal)
+        applyFocusMark(state, out.focus_update, Date.now());
       await this.applyUserModelUpdates(out.user_model_updates, r.stage_index).catch(() => {});
       await this.applyFactUpdates(out.fact_updates).catch(() => {});
       await this.applyMemoryCorrections(out.memory_corrections).catch(() => {});

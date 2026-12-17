@@ -578,3 +578,30 @@ test("penantian jadi tindakan: pola diabaikan menjaga jarak, ditanggapi memulihk
   recordAwaitingOutcome(s, "answered", now);
   assert.equal(withdrawalLevel(s), 0);
 });
+
+test("fokus topik: mengikuti arah pembicaraan, jedah 3 jam melonggarkan", async () => {
+  const { applyFocusMark, focusIsLoose, focusPrompt, defaultState } =
+    await import("../src/worker.js");
+  const s = defaultState(0);
+  const t0 = Date.now();
+  applyFocusMark(s, { move: "berganti", topic: "keluhan mata Aron perih sore hari",
+    opened_by: "aron", open_question: "ada obatnya atau tidak, Aron bertanya ke Dira",
+    stated_facts: ["tidur cukup"] }, t0);
+  assert.equal(s.focus.topic, "keluhan mata Aron perih sore hari");
+  assert.ok(focusPrompt(s, t0).includes("tidur cukup"));
+  // Lanjut: pertanyaan terjawab dikosongkan, fakta bertambah.
+  applyFocusMark(s, { move: "lanjut", topic: "keluhan mata Aron perih sore hari",
+    open_question: "", stated_facts: ["sudah istirahat cukup"] }, t0 + 60000);
+  assert.equal(s.focus.open_question, null);
+  assert.equal(s.focus.stated_facts.length, 2);
+  // Jedah lebih dari 3 jam: benang longgar.
+  assert.equal(focusIsLoose(s, t0 + 4 * 3600000), true);
+  // Yang menggantung tidak ikut longgar.
+  applyFocusMark(s, { move: "lanjut", open_question: "besok jadi ketemu atau tidak" }, t0);
+  assert.equal(focusIsLoose(s, t0 + 10 * 3600000), false);
+  // Berganti topik: yang lama jadi topik sebelumnya.
+  applyFocusMark(s, { move: "berganti", topic: "rencana ke Medan",
+    opened_by: "aron", open_question: "", stated_facts: [] }, t0 + 120000);
+  assert.equal(s.focus.topic, "rencana ke Medan");
+  assert.equal(s.focus.prev_topic, "keluhan mata Aron perih sore hari");
+});
