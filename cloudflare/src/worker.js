@@ -2121,7 +2121,15 @@ export class ConversationSession {
 
 
   async sendSelfie(state, args) {
-    const privacy = normalizePhotoPrivacy(args.privacy);
+    if (state._selfie_sent_episode)
+      throw new Error("selfie episode ini sudah terkirim; jangan membuat lagi, cukup tanggapi Aron");
+    // Level selfie mengikuti permintaan Aron, bukan tebakan layer 1:
+    // minta hot tidak boleh dijawab selfie kasual kategori biasa.
+    let privacy = normalizePhotoPrivacy(args.privacy);
+    const requested = state._photo_request_level;
+    if (requested && PHOTO_LEVEL_RANK[requested] > PHOTO_LEVEL_RANK[privacy]) {
+      privacy = requested; args = { ...args, privacy };
+    }
     if (!photoPrivacyAllowed(privacy, state.relationship?.stage_index ?? 0))
       throw new Error(`foto ini tingkat privasinya ${privacy}, belum waktunya ditunjukkan di tahap hubungan sekarang`);
     const tokens = [this.env.HG, this.env.HG2].filter(Boolean);
@@ -2130,7 +2138,7 @@ export class ConversationSession {
     const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Jakarta" });
     state.selfie = state.selfie || { day: null, count: 0, last_at: null, last_prompt: null };
     if (state.selfie.day !== today) { state.selfie.day = today; state.selfie.count = 0; }
-    if (state.selfie.count >= 2) throw new Error("kuota foto hari ini sudah habis, coba besok");
+    if (state.selfie.count >= 10) throw new Error("kuota foto hari ini sudah habis, coba besok");
     const activity = currentActivity(state, Date.now());
     if (activity.sleeping) throw new Error("kamu sedang tidur, tidak bisa foto sekarang");
     const composed = composeSelfiePrompt(args, state);
@@ -2147,6 +2155,7 @@ export class ConversationSession {
           stripSpeakerLabels(args.caption || ""), "dira.jpg");
         state.selfie.count += 1; state.selfie.last_at = Date.now();
         state.selfie.last_prompt = prompt; state.selfie.last_recipe = composed.recipe;
+        state._selfie_sent_episode = true;
         try {
           const bytes = new Uint8Array(img.bytes);
           let r2Key = null;
@@ -2159,7 +2168,7 @@ export class ConversationSession {
           await this.env.DB.prepare(`INSERT INTO dira_gallery (title,caption,prompt,source,stage,privacy,description,image_b64,mime,created_at,r2_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
             .bind(String(args.title || args.caption || "foto untuk Aron").slice(0,120), String(args.caption || ""), prompt, "selfie", state.relationship?.status || "", privacy, String(args.description || "").slice(0,600), r2Key ? "" : btoa(bin), img.type, Date.now(), r2Key).run();
         } catch {}
-        return { sent: true, caption: args.caption || null, sisa_hari_ini: 2 - state.selfie.count };
+        return { sent: true, caption: args.caption || null, sisa_hari_ini: 10 - state.selfie.count };
       } catch (e) { lastErr = String(e.message || e); }
     }
     throw new Error("foto gagal dibuat: " + lastErr.slice(0, 200));
@@ -2360,6 +2369,7 @@ export class ConversationSession {
         }
       }
       state._photo_request_level = perception.photo_request?.level || null;
+      state._selfie_sent_episode = false;
       const reqs = (perception.tool_requests || []).slice(0, 3);
       if (!reqs.length || round === 2) break;
       if (round === 0 && onAck && perception.ack) {
