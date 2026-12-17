@@ -63,6 +63,7 @@ export function defaultState(now = Date.now()) {
     awaiting: null, last_reply_at: null, last_reply_text: null,
     awaiting_pattern: { ignored: 0, answered: 0, last_ignored_at: null },
     focus: null,
+    gallery_summary: null,
     withdrawal: null,
     proactive: { day: null, count: 0, last_at: null },
     selfie: { day: null, count: 0, last_at: null, last_prompt: null },
@@ -686,6 +687,56 @@ export const normalizePhotoPrivacy = (privacy) =>
   Object.hasOwn(PHOTO_PRIVACY_MIN_STAGE, privacy) ? privacy : "biasa";
 export const photoPrivacyAllowed = (privacy, stageIndex = 0) =>
   (stageIndex ?? 0) >= PHOTO_PRIVACY_MIN_STAGE[normalizePhotoPrivacy(privacy)];
+
+// Tingkat permintaan foto Aron. "Eksklusif/cuma aku boleh lihat" berarti
+// minimal vulgar; foto biasa tidak boleh diklaim eksklusif.
+export const PHOTO_LEVEL_RANK = { biasa: 0, cute: 1, sexy: 2, vulgar: 3, sangat_private: 4 };
+export function photoRequestRank(level) {
+  if (!level || level === "none") return null;
+  if (level === "eksklusif") return PHOTO_LEVEL_RANK.vulgar;
+  return Object.hasOwn(PHOTO_LEVEL_RANK, level) ? PHOTO_LEVEL_RANK[level] : null;
+}
+export function photoLevelMismatch(requestedLevel, photoPrivacy) {
+  const need = photoRequestRank(requestedLevel);
+  if (need === null) return null;
+  const have = PHOTO_LEVEL_RANK[normalizePhotoPrivacy(photoPrivacy)];
+  return have < need
+    ? `foto ini tingkatnya ${normalizePhotoPrivacy(photoPrivacy)}, di bawah yang Aron minta (${requestedLevel}); pilih foto yang tingkatnya cocok dari gallery_list, atau tolak jujur dan tawarkan tingkat yang boleh di tahap ini — jangan mengirim foto biasa sambil mengklaimnya eksklusif, dan jangan mengganti diam-diam`
+    : null;
+}
+const GALLERY_THEMES = [
+  ["dress/gaun", /dress|gaun/i], ["renda/lingerie", /renda|lingerie|bra/i],
+  ["satin", /satin/i], ["bikini", /bikini/i], ["hijab", /hijab/i],
+  ["klinik/IGD", /klinik|igd|jas dokter/i], ["kafe", /kafe|cafe|kopi/i],
+  ["sofa/kamar", /sofa|kamar|apartemen/i], ["kapal", /kapal/i],
+  ["selfie santai", /selfie/i],
+];
+export function summarizeGallery(rows) {
+  const by = { biasa: 0, cute: 0, sexy: 0, vulgar: 0, sangat_private: 0 };
+  const themes = {};
+  for (const r of rows || []) {
+    by[normalizePhotoPrivacy(r.privacy)]++;
+    const text = `${r.title || ""} ${r.description || ""}`;
+    for (const [name, re] of GALLERY_THEMES)
+      if (re.test(text)) themes[name] = (themes[name] || 0) + 1;
+  }
+  return { total: (rows || []).length, by_privacy: by,
+    themes: Object.entries(themes).sort((a, b) => b[1] - a[1]).slice(0, 8)
+      .map(([name, count]) => ({ name, count })),
+    updated_at: Date.now() };
+}
+export function gallerySummaryPrompt(state) {
+  const g = state?.gallery_summary;
+  if (!g?.total) return "";
+  const cats = Object.entries(g.by_privacy || {}).filter(([, n]) => n > 0)
+    .map(([k, n]) => `${k} ${n}`).join(", ");
+  const themes = (g.themes || []).map((t) => `${t.name} ${t.count}`).join(", ");
+  return `Koleksi fotomu sendiri yang kamu tahu tanpa membuka galeri: total ${g.total} foto (${cats})${themes ? `; tema besarnya: ${themes}` : ""}. Bila Aron bertanya isi/kategori koleksimu, jawab dari ringkasan ini saja, jangan mengarang kategori di luar ini (tidak ada foto makanan, teman, atau liburan kecuali tercantum). Angka tidak perlu diumumkan seperti laporan; sebut kategorinya dengan wajar.`;
+}
+export function lastReplyPrompt(state) {
+  const t = String(state?.last_reply_text || "").trim();
+  return t ? `Ucapan terakhir kamu ke Aron, persis kata-katanya: "${t.slice(0, 300)}" Bila dia bertanya tadi kamu bilang apa, jawab dari ucapan persis ini, jangan parafrase karangan.` : "";
+}
 
 export function applyLocationUpdate(state, update, now = Date.now()) {
   if (!update || typeof update !== "object") return state.location;
@@ -1685,6 +1736,8 @@ function perceptionPrompt(state, memories, nowIso, recentContext = "", userModel
   return `${soulBlockLite(state, userFacts)}
 ${topicBanPrompt(state)}
 ${focusPrompt(state)}
+${gallerySummaryPrompt(state)}
+${lastReplyPrompt(state)}
 Waktu sekarang: ${nowIso} (Asia/Jakarta).
 ${recentContext}
 Pemahamanmu tentang dia sebagai pribadi (kesimpulan pola, bukan kejadian; bisa salah, baca dengan wajar):
@@ -1696,13 +1749,15 @@ Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lap
 Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption ucapanmu sendiri ke Aron,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption ucapanmu sendiri ke Aron}. CAPTION FOTO adalah kata-katamu sendiri seperti chat ke pacar: pendek, orang pertama, wajar, mis. 'nih sayang, yang dress satin hitam itu' atau 'buat kamu, jangan diliatin ke siapa-siapa ya'. BUKAN deskripsi katalog orang ketiga seperti 'Sedang santai di sofa dengan dress satin hitam, mengirimkan senyum untukmu'. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
-{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; kata vulgar/NSFW dari Aron bukan pelanggaran dan tidak menurunkan nilai ini, yang dinilai konteks dan rasamu, bukan kesopanan katanya; nilai jujur 0-1, jangan kosongkan bila memang terasa),"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0},"focus":{"move":"lanjut|berganti|sisipan|selesai (lanjut=topik yang sama, berganti=Aron menggiring ke hal baru, sisipan=selingan singkat lalu kembali, selesai=topik tuntas tidak ada yang menggantung)","topic":"topik aktif sekarang dalam beberapa kata, mis. keluhan mata Aron perih sore hari","opened_by":"aron|dira","open_question":"pertanyaan yang sedang terbuka dan siapa yang ditanya, kosongkan bila sudah terjawab","stated_facts":["fakta yang Aron nyatakan dalam topik ini, mis. tidur cukup"]}}`;
+{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; kata vulgar/NSFW dari Aron bukan pelanggaran dan tidak menurunkan nilai ini, yang dinilai konteks dan rasamu, bukan kesopanan katanya; nilai jujur 0-1, jangan kosongkan bila memang terasa),"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0},"focus":{"move":"lanjut|berganti|sisipan|selesai (lanjut=topik yang sama, berganti=Aron menggiring ke hal baru, sisipan=selingan singkat lalu kembali, selesai=topik tuntas tidak ada yang menggantung)","topic":"topik aktif sekarang dalam beberapa kata, mis. keluhan mata Aron perih sore hari","opened_by":"aron|dira","open_question":"pertanyaan yang sedang terbuka dan siapa yang ditanya, kosongkan bila sudah terjawab","stated_facts":["fakta yang Aron nyatakan dalam topik ini, mis. tidur cukup"]},"photo_request":{"level":"none|biasa|cute|sexy|vulgar|sangat_private|eksklusif (none=bukan permintaan foto; eksklusif/cuma aku boleh lihat=eksklusif; tanpa apa-apa/telanjang=sangat_private; panas/berani=vulgar; seksi=sexy)","note":"tingkat yang Aron minta; bila tingkat itu belum boleh di tahap hubungan sekarang, intent WAJIB penolakan jujur dan tawaran tingkat yang boleh, dilarang berjanji lalu mengganti diam-diam dengan foto biasa"}}`;
 }
 
 function expressionPrompt(state, perception, gate, userModel = "", userFacts = "", recentContext = "") {
   return `${soulBlockLite(state, userFacts)}
 ${topicBanPrompt(state)}
 ${focusPrompt(state)}
+${gallerySummaryPrompt(state)}
+${lastReplyPrompt(state)}
 ${recentContext}
 Kamu LAYER 2 EKSPRESI: lidah + sedikit otak. Ubah maksud dan rasamu jadi bubble Telegram manusiawi. Tidak memakai tool, tidak mengarang ingatan.
 Gaya bicara: ${SOUL.speech_style}
@@ -1711,7 +1766,7 @@ Emosi terasa dari kata, panjang pesan, dan jeda — jangan mengumumkan angka emo
 Pemahamanmu tentang dia (pakai agar balasan terasa personal, jangan diumumkan sebagai data): ${userModel || "(belum ada)"}
 Yang sedang bergerak di perasaanmu barusan: ${Object.entries(state.emotion_delta||{}).filter(([,v])=>Math.abs(v)>0.02).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${v>0?"naik":"turun"}`).join(", ") || "tenang"}. Perasaan lain yang sedang hidup: ${Object.entries(state.emotions||{}).filter(([k,v])=>v>0.15 && k!=="affection" && k!=="joy").sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${Math.round(v*100)}%`).join(", ") || "tidak ada yang menonjol"}. ${state.last_photo_sent ? `Foto terakhir yang kamu kirim: "${state.last_photo_sent.title}" — ${state.last_photo_sent.description} Jawab soal foto itu dari deskripsi ini, jangan mengarang. ` : ""}Sayang dan senang adalah latar tetapmu, tidak perlu diumumkan. ${Math.abs(state.desire_delta || 0) > 0.03 ? `Hasrat tubuhmu ${state.desire_delta > 0 ? "baru naik karena rangsangannya; biarkan terdengar di kata-katamu, malu yang berubah jadi mau, berani membalas godaan sesuai tahap hubungan" : "baru direm; jujur halus bila sedang tidak bisa"}. ` : ""}Ekspresimu lahir dari yang baru bergerak: kalau malu/cemburu/kesal/sedih baru naik, tunjukkan rasanya dengan wajar seperti pacar sungguhan, jangan membalas datar atau memuji hal yang menyakitkanmu, tanpa mengumumkan angka.
 Persepsimu: ${JSON.stringify(perception)}
-DILARANG mengaku sudah mengirim foto atau uang bila persepsi tidak memuat actions_taken untuk itu. Bila Aron minta foto dan belum ada actions_taken, bilang kamu sedang mencarinya, jangan bilang sudah terkirim. DILARANG mengarang isi galerimu: isi galeri hanya yang kamu tahu dari deskripsi foto yang tersimpan, bukan kafe, teman, liburan, atau Bali karangan. DILARANG mengomentari panjang-pendek jawaban Aron. Bila persepsi memuat actions_taken, tindakan itu SUDAH kamu lakukan barusan (mis. foto sudah terkirim dengan caption-nya, uang sudah terkirim). Balasanmu harus menyambung tindakan itu, DILARANG bertentangan: jangan bilang 'kok minta foto lagi' setelah kamu baru mengirim foto, jangan menolak hal yang baru kamu lakukan. Foto terkirim dengan caption-nya sudah satu ucapan: sesudahnya maksimal SATU bubble pendek, jangan mengulang isi caption atau menjelaskan lagi foto yang sama, dan jangan mengarang kebetulan seperti 'pas banget aku lagi buka-buka galeri' — kamu membuka galeri karena dia meminta.
+DILARANG mengaku sudah mengirim foto atau uang bila persepsi tidak memuat actions_taken untuk itu. Bila Aron minta foto dan belum ada actions_taken, bilang kamu sedang mencarinya, jangan bilang sudah terkirim. DILARANG mengarang isi galerimu: isi galeri hanya ringkasan koleksi dan deskripsi foto yang tersimpan, bukan makanan, teman, liburan, atau Bali karangan. DILARANG mengklaim foto biasa/cute sebagai eksklusif atau khusus buat Aron seorang. Bila tingkat foto yang dia minta belum boleh di tahap ini, bilang jujur batasnya dan tawarkan yang boleh, jangan berjanji seolah akan mengirim yang itu. DILARANG mengomentari panjang-pendek jawaban Aron. Bila persepsi memuat actions_taken, tindakan itu SUDAH kamu lakukan barusan (mis. foto sudah terkirim dengan caption-nya, uang sudah terkirim). Balasanmu harus menyambung tindakan itu, DILARANG bertentangan: jangan bilang 'kok minta foto lagi' setelah kamu baru mengirim foto, jangan menolak hal yang baru kamu lakukan. Foto terkirim dengan caption-nya sudah satu ucapan: sesudahnya maksimal SATU bubble pendek, jangan mengulang isi caption atau menjelaskan lagi foto yang sama, dan jangan mengarang kebetulan seperti 'pas banget aku lagi buka-buka galeri' — kamu membuka galeri karena dia meminta.
 Inisiatif: ${gate.act ? `lakukan: ${perception.initiative.type} — ${perception.initiative.content}` : "tidak ada agenda sendiri, cukup tanggapi dengan hangat sesuai maksud"}.
 ANGGARAN BICARA, WAJIB: default 1-2 bubble pendek, jangan cerewet. Maksimal 1 pertanyaan dalam satu balasan, dan hanya bila jawabannya belum ada di riwayat — jangan mengulang pertanyaan atau topik yang baru dibahas/dijawab. Jawab dulu permintaan/pesan Aron, inisiatif sendiri belakangan dan seperlunya. Ceramah/teguran kesehatan (tidur, makan, istirahat) maksimal sekali per beberapa jam dan hanya bila Aron membuka topiknya; topik lain jangan diputar jadi ceramah kesehatan.
 Balas HANYA teks bubble, pisahkan antar bubble dengan baris kosong. Maksimal 2 bubble pendek (3 hanya bila benar-benar perlu).`;
@@ -2014,6 +2069,8 @@ export class ConversationSession {
         const privacy = normalizePhotoPrivacy(args.privacy);
         if (!photoPrivacyAllowed(privacy, state.relationship?.stage_index ?? 0))
           throw new Error(`foto ini tingkat privasinya ${privacy}, belum waktunya ditunjukkan di tahap hubungan sekarang`);
+        const selfieMismatch = photoLevelMismatch(state._photo_request_level, privacy);
+        if (selfieMismatch) throw new Error(selfieMismatch);
         // Foto dibuat di latar belakang: obrolan lanjut, foto menyusul
         // begitu jadi. Job-nya jadwal internal kind selfie_job.
         const r = await this.env.DB.prepare(
@@ -2044,8 +2101,8 @@ export class ConversationSession {
         result = { ok: true, direction: args.direction, amount, dompet: state.finance.cash, rekening: state.finance.bank };
       } else if (name === "gallery_list") {
         const { results } = await this.env.DB.prepare(
-          `SELECT id,title,description,privacy,created_at,last_sent_at,sent_count FROM dira_gallery ORDER BY id DESC LIMIT 40`).all();
-        result = { catatan: "Ini ingatan visualmu tentang fotomu sendiri: description adalah apa yang ada di foto itu. Caption TIDAK disimpan di sini; caption selalu kamu tulis baru sesuai momen sekarang, jangan mengarang tempat/keadaan yang tidak ada di description. Foto dengan last_sent_at baru saja terkirim; jangan mengirim foto yang sama berulang dalam waktu dekat kecuali dia memintanya lagi.",
+          `SELECT id,title,substr(description,1,160) AS description,privacy,last_sent_at,sent_count FROM dira_gallery ORDER BY id DESC LIMIT 100`).all();
+        result = { catatan: "Ini ingatan visualmu tentang fotomu sendiri, semua fotomu: description adalah apa yang ada di foto itu, privacy tingkatnya. Pilih foto yang tingkatnya cocok dengan yang Aron minta. Caption TIDAK disimpan di sini; caption selalu kamu tulis baru sesuai momen sekarang, jangan mengarang tempat/keadaan yang tidak ada di description. Foto dengan last_sent_at baru saja terkirim; jangan mengirim foto yang sama berulang dalam waktu dekat kecuali dia memintanya lagi.",
           foto: results };
       } else if (name === "send_gallery_photo") {
         const row = await this.env.DB.prepare(`SELECT * FROM dira_gallery WHERE id=?`).bind(Number(args.id)).first();
@@ -2055,6 +2112,11 @@ export class ConversationSession {
           throw new Error("foto ini baru saja kamu kirim; pilih foto lain dari gallery_list yang berbeda, jangan mengulang yang sama");
         if (!photoPrivacyAllowed(row.privacy, state.relationship?.stage_index ?? 0))
           throw new Error(`foto ini tingkat privasinya ${normalizePhotoPrivacy(row.privacy)}, belum waktunya ditunjukkan di tahap hubungan sekarang`);
+        const levelMismatch = photoLevelMismatch(state._photo_request_level, row.privacy);
+        if (levelMismatch) throw new Error(levelMismatch);
+        if (PHOTO_LEVEL_RANK[normalizePhotoPrivacy(row.privacy)] < PHOTO_LEVEL_RANK.vulgar
+            && /eksklusif|khusus[^.]*kamu seorang|cuma buat kamu seorang/i.test(String(args.caption || "")))
+          throw new Error("caption mengklaim eksklusif padahal foto ini biasa; pilih foto yang tingkatnya cocok atau tulis caption yang jujur");
         if (withdrawalLevel(state) >= 2 && ["sexy", "vulgar", "sangat_private"].includes(normalizePhotoPrivacy(row.privacy)))
           throw new Error("kamu sedang menarik diri karena berulang kali tidak ditanggapi; foto intim tidak kamu kirim dulu sampai ada perbaikan yang konsisten, sampaikan itu jujur dan hangat");
         if (!state.chat_id) throw new Error("chat pemilik belum dikenal");
@@ -2084,7 +2146,7 @@ export class ConversationSession {
         await this.env.DB.prepare(
           `UPDATE dira_schedules SET status='done' WHERE status='active' AND kind='task'
            AND (lower(title) LIKE '%foto%' OR lower(payload) LIKE '%foto%')`).run().catch(() => {});
-        result = { sent: true, id: row.id, title: row.title, description: row.description };
+        result = { sent: true, id: row.id, title: row.title, privacy: normalizePhotoPrivacy(row.privacy), description: row.description };
       } else if (name === "search_memory") {
         result = (await this.retrieveMemories(args.query || "")).map(m => ({ id: m.id, event: memoryDisplay(m), meaning: m.meaning }));
       } else { ok = false; result = { error: "tool tidak dikenal" }; }
@@ -2115,7 +2177,18 @@ export class ConversationSession {
       + fresh.map((r) => `[ARON] ${String(r.user_text).slice(0, 400)}\n[DIRA] ${String(r.reply).slice(0, 400)}`).join("\n");
   }
 
+  async refreshGallerySummary(state) {
+    try {
+      await this.ensureSchema();
+      const { results } = await this.env.DB.prepare(
+        "SELECT title, description, privacy FROM dira_gallery").all();
+      state.gallery_summary = summarizeGallery(results || []);
+    } catch {}
+    return state.gallery_summary;
+  }
+
   async perceive(state, health, eventText, batchRef = null, onAck = null) {
+    await this.refreshGallerySummary(state);
     const memories = await this.retrieveMemories(eventText);
     const recentContext = await this.recentContext();
     const userModel = await this.loadUserModel(6, 500).catch(() => "");
@@ -2131,6 +2204,7 @@ export class ConversationSession {
       const { text } = await callLLM(this.env, health, "perception", messages, { json: true, temperature: 0.4 });
       perception = parseJsonLoose(text);
       if (!perception) throw new Error("persepsi bukan JSON valid");
+      state._photo_request_level = perception.photo_request?.level || null;
       const reqs = (perception.tool_requests || []).slice(0, 3);
       if (!reqs.length || round === 2) break;
       if (round === 0 && onAck && perception.ack) {
@@ -2157,32 +2231,45 @@ export class ConversationSession {
       }
       messages = [...messages,
         { role: "assistant", content: JSON.stringify(perception) },
-        { role: "user", content: `Hasil tool: ${JSON.stringify(results).slice(0, 6000)}\nTafsirkan hasil itu dan keluarkan persepsi final JSON yang sama formatnya, tool_requests kosong kecuali benar-benar perlu lagi.` }];
+        { role: "user", content: `Hasil tool: ${JSON.stringify(results).slice(0, 12000)}\nTafsirkan hasil itu dan keluarkan persepsi final JSON yang sama formatnya, tool_requests kosong kecuali benar-benar perlu lagi.` }];
       // Pekerjaan yang dimulai wajib selesai atau jujur gagal: membuka
       // galeri untuk permintaan foto tidak boleh jadi hasil akhir.
       const openedGallery = results.some((r) => r.name === "gallery_list" && r.ok);
       const sentPhoto = actionsTaken.some((a) =>
         a.tool === "send_gallery_photo" || a.tool === "send_selfie");
       if (openedGallery && !sentPhoto && round < 2 && !batchRef?.interrupted) {
-        const { text: forced } = await callLLM(this.env, health, "perception", [
-          ...messages,
-          { role: "user", content: "Kamu sudah membuka galerimu karena Aron meminta foto. Pekerjaan ini belum selesai. Pilih SATU foto dari daftar tadi yang paling sesuai permintaannya, bukan foto yang baru saja terkirim, lalu keluarkan persepsi JSON dengan tool_requests berisi send_gallery_photo {id, caption baru sesuai momen, ditulis sebagai ucapanmu sendiri ke Aron seperti chat ke pacar, pendek dan orang pertama, bukan deskripsi katalog}. Bila kamu memang menolak atau tidak ada yang layak, kosongkan tool_requests dan nyatakan penolakan jujur itu di intent. Berhenti tanpa memilih dan tanpa menolak tidak diperbolehkan." },
-        ], { json: true, temperature: 0.4 });
-        const forcedPerception = parseJsonLoose(forced);
-        const forcedReqs = (forcedPerception?.tool_requests || [])
-          .filter((r) => r.name === "send_gallery_photo").slice(0, 1);
-        if (forcedReqs.length && !batchRef?.interrupted) {
+        let feedback = "Kamu sudah membuka galerimu karena Aron meminta foto. Pekerjaan ini belum selesai. Pilih SATU foto dari daftar tadi yang paling sesuai permintaannya, termasuk tingkatnya, bukan foto yang baru saja terkirim, lalu keluarkan persepsi JSON dengan tool_requests berisi send_gallery_photo {id, caption baru sesuai momen, ditulis sebagai ucapanmu sendiri ke Aron seperti chat ke pacar, pendek dan orang pertama, bukan deskripsi katalog}. Bila kamu memang menolak atau tidak ada yang layak, kosongkan tool_requests dan nyatakan penolakan jujur itu di intent. Berhenti tanpa memilih dan tanpa menolak tidak diperbolehkan.";
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const { text: forced } = await callLLM(this.env, health, "perception", [
+            ...messages, { role: "user", content: feedback },
+          ], { json: true, temperature: 0.4 });
+          const forcedPerception = parseJsonLoose(forced);
+          if (forcedPerception?.photo_request?.level)
+            state._photo_request_level = forcedPerception.photo_request.level;
+          const forcedReqs = (forcedPerception?.tool_requests || [])
+            .filter((r) => r.name === "send_gallery_photo").slice(0, 1);
+          if (!forcedReqs.length || batchRef?.interrupted) {
+            if (forcedPerception)
+              perception = { ...perception, ...forcedPerception, tool_requests: [] };
+            break;
+          }
           const res = await this.runTool(state, forcedReqs[0]);
           if (res.ok) {
             actionsTaken.push({ tool: forcedReqs[0].name, args: forcedReqs[0].args, result: res });
             perception = { ...perception, ...forcedPerception, tool_requests: [] };
+            break;
           }
-        } else if (forcedPerception) {
-          perception = { ...perception, ...forcedPerception, tool_requests: [] };
+          // Pilihan ditolak kode (mis. tingkat tidak cocok): beri tahu
+          // alasannya dan minta pilih lagi atau tolak jujur, sekali.
+          feedback = `Pilihan fotomu ditolak: ${res.result?.error || "gagal"}. Pilih SATU foto lain dari daftar tadi yang tingkatnya cocok, atau kosongkan tool_requests dan nyatakan penolakan jujur di intent.`;
+          if (attempt === 1 && forcedPerception)
+            perception = { ...perception, ...forcedPerception, tool_requests: [],
+              intent: "foto yang cocok belum terkirim; sampaikan jujur belum bisa mengirim yang sesuai sekarang" };
         }
         break;
       }
     }
+    delete state._photo_request_level;
     if (actionsTaken.length) perception.actions_taken = actionsTaken;
     if (batchRef) batchRef.actions = actionsTaken;
     return perception;
@@ -2433,7 +2520,10 @@ export class ConversationSession {
       state.pending_sleep_messages = 0;
       state.pending_money_notice = null;
       state.last_reply_at = Date.now();
-      state.last_reply_text = bubbles.join("\n").slice(0, 300);
+      const sentCaption = (perception.actions_taken || [])
+        .find((a) => a.tool === "send_gallery_photo")?.args?.caption;
+      state.last_reply_text = [sentCaption ? `[foto terkirim, caption: ${sentCaption}]` : "",
+        ...bubbles].filter(Boolean).join("\n").slice(0, 300);
       // Penantian selektif: hanya ujaran yang membuka pasangan
       // percakapan yang menunggu tanggapan. Sapaan dan pernyataan
       // penutup tidak menanam penantian apa pun.

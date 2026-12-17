@@ -623,3 +623,23 @@ test("label pembicara tidak bocor dan foto terkirim membatasi bubble", async () 
     limitAfterPhoto(["yang dress satin hitam itu sayang"], actions), []);
   assert.deepEqual(limitAfterPhoto(["satu", "dua"], []), ["satu", "dua"]);
 });
+
+test("tingkat foto cocok, ringkasan galeri, ucapan terakhir terbaca", async () => {
+  const { photoLevelMismatch, summarizeGallery, gallerySummaryPrompt,
+    lastReplyPrompt, defaultState } = await import("../src/worker.js");
+  assert.ok(photoLevelMismatch("eksklusif", "cute"));
+  assert.equal(photoLevelMismatch("eksklusif", "vulgar"), null);
+  assert.ok(photoLevelMismatch("sangat_private", "vulgar"));
+  assert.equal(photoLevelMismatch("none", "biasa"), null);
+  const g = summarizeGallery([
+    { title: "dress satin hitam di sofa", description: "santai", privacy: "sexy" },
+    { title: "bikini kapal", description: "renda", privacy: "vulgar" },
+    { title: "selfie pagi", description: "di apartemen", privacy: "cute" },
+  ]);
+  assert.equal(g.total, 3);
+  assert.equal(g.by_privacy.vulgar, 1);
+  const s = defaultState(0); s.gallery_summary = g;
+  s.last_reply_text = "aku lagi siap-siap foto, bakal kirim begitu selesai";
+  assert.ok(gallerySummaryPrompt(s).includes("total 3 foto"));
+  assert.ok(lastReplyPrompt(s).includes("siap-siap foto"));
+});
