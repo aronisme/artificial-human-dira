@@ -1331,17 +1331,29 @@ const SELFIE_AXES = {
   pose: ["weight shifted to one leg, opposite knee soft, hip dropped",
     "one foot stepped forward, torso twisted slightly", "shoulders relaxed and dropped, head tilted",
     "back arched subtly in an S-curve", "leaning one shoulder against a wall or door frame",
-    "mid-movement as if caught turning toward the camera"],
+    "mid-movement as if caught turning toward the camera",
+    "kneeling on the bed with her back softly arched, hips back",
+    "lying on her side propped on one elbow, top knee bent forward, waist curved",
+    "sitting on the edge of the bed, weight on one hip, torso twisted toward the camera",
+    "leaning one shoulder in a doorway, hip popped toward the camera in an S-curve",
+    "lying on her back with one knee raised, arms loose above her head"],
   hand: ["free hand running through her hair", "fingertips resting on her collarbone",
     "hand lightly holding the hem or strap of her outfit", "chin resting on her knuckles",
     "hand on her hip with a relaxed wrist", "holding an iced coffee near her chest",
-    "fingers touching her lower lip", "arm hugging herself cozily"],
+    "fingers touching her lower lip", "arm hugging herself cozily",
+    "one hand sliding into her hair, elbow raised, neck exposed",
+    "fingertips teasing the strap of her outfit at her shoulder",
+    "both hands resting on her thighs, fingers relaxed and visible",
+    "one hand gripping the bedsheet beside her hip"],
   gaze: ["looking straight into the lens", "glancing sideways away from the camera",
     "eyes lowered shyly then up at the lens", "looking at her own reflection",
     "half-lidded relaxed gaze", "looking down at her outfit as if checking it"],
   light: ["soft window light from the side, gentle shadows", "warm golden-hour sunlight across her face",
     "warm bedroom lamp glow at night", "bright clean daylight, airy room",
-    "moody low light with a soft rim light on her hair", "direct flash, glossy night snapshot feel"],
+    "moody low light with a soft rim light on her hair", "direct flash, glossy night snapshot feel",
+    "single warm lamp from the side, deep soft shadows across her body",
+    "window light at a 45-degree angle sculpting her face and cleavage",
+    "dim bedroom glow with a bright rim outlining her shoulder and hair"],
   hair: ["long black hair loose over one shoulder", "hair swept back showing her neck",
     "soft waves falling across one cheek", "hair tucked behind one ear, small earring visible",
     "messy just-woke-up hair strands across her forehead"],
@@ -1349,15 +1361,45 @@ const SELFIE_AXES = {
     "sharp smartphone photo, detailed fabric texture, realistic pores",
     "soft film-like smartphone photo, warm tones, shallow depth of field"],
 };
+// Outfit per level: terbuka dan berhubungan dengan hidup sehari-hari
+// Dira (bra sexy, pakaian tidur, handuk, lingerie ranjang), bukan kostum
+// acak. Dipakai kode hanya bila prompt Dira belum menyebut outfit.
+const SELFIE_OUTFIT = {
+  sexy: [
+    "wearing an unbuttoned oversized shirt open over a black lace bra, cleavage clearly visible",
+    "wearing a thin-strap satin slip dress with a deep neckline and a thigh slit",
+    "wearing an off-shoulder fitted top pulled down on one side, bare shoulders and cleavage visible",
+    "wearing a sheer lace camisole over a sexy bra, midriff bare",
+    "wearing a tight low-cut dress that hugs her waist and hips, shoulders bare",
+    "wearing thin sleep shorts and a cropped camisole, stomach and legs bare",
+  ],
+  vulgar: [
+    "wearing a matching black lace bra and panties, cleavage and midriff fully visible",
+    "wearing a sheer lace babydoll that reveals her bra and panties underneath",
+    "wearing a lace bodysuit with a deep plunging neckline",
+    "wearing only a sexy lace bra under a completely open shirt, panties visible",
+    "wrapped in a bath towel held loosely at her chest, shoulders and legs bare, skin still damp",
+    "wearing a tiny bikini with thin straps, body mostly bare",
+    "in bed under a thin blanket pulled down to her waist, wearing lace lingerie",
+  ],
+  sangat_private: [
+    "wearing delicate lace lingerie in bed, blanket low at her waist, intimate and trusting",
+    "wearing a sheer babydoll in dim bedroom light, soft and vulnerable",
+  ],
+};
 const SELFIE_MOOD = {
   biasa: ["calm natural expression, small honest smile", "relaxed everyday look, lips closed, gentle eyes"],
   cute: ["playful pout with a wink", "bright cheerful smile, cheeks slightly puffed",
     "shy giggle, hand near her mouth", "head tilted, sweet puppy eyes"],
   sexy: ["confident sultry expression, lips slightly parted", "teasing half-smile, one eyebrow raised",
-    "slow seductive gaze, glossy lips", "playful biting her lower lip lightly"],
+    "slow seductive gaze, glossy lips", "playful biting her lower lip lightly",
+    "shy smile that turns bold, chin lowered, eyes up at the lens",
+    "flushed cheeks, teasing pout, looking straight at her lover"],
   vulgar: ["bold aroused expression, heavy-lidded eyes, lips parted",
     "shy but wanting look, flushed cheeks, biting her lip",
-    "intense intimate gaze straight into the lens, breathing visible in her expression"],
+    "intense intimate gaze straight into the lens, breathing visible in her expression",
+    "naughty half-smile as if she knows exactly what she is doing to him",
+    "sleepy bedroom eyes, glossy parted lips, hair falling across one cheek"],
   sangat_private: ["intimate trusting expression, soft and vulnerable"],
 };
 function selfieRng(seed) {
@@ -1389,20 +1431,25 @@ export function composeSelfiePrompt(args = {}, state = {}, seed = Date.now()) {
   const key = `${shot}|${parts[1]}|${parts[3]}`;
   if (state?.selfie?.last_recipe === key) { shot = pick(shotNames); parts = combo(); }
   const [angle, pose, hand, gaze, mood, light, hair, camera] = parts;
+  // Outfit terbuka per level hanya ditambah bila prompt Dira belum
+  // menyebut pakaian, supaya tidak bertabrakan dengan pilihannya sendiri.
+  const outfitNamed = /bra|lingerie|dress|shirt|kemeja|bikini|babydoll|bodysuit|towel|handuk|camisole|sleepwear|pajama|robe|slip|satin|lace|renda|nightgown|underwear|panties/.test(lower);
+  const outfit = (!outfitNamed && SELFIE_OUTFIT[privacy]) ? pick(SELFIE_OUTFIT[privacy]) : null;
   // Urutan kalimat diacak: tidak ada satu template yang berulang.
   const blocks = [
     `${SELFIE_SHOTS[shot].framing}, ${angle}`,
     `${pose}, ${hand}`,
     `${gaze}, ${mood}`,
     `${light}, ${hair}`,
+    ...(outfit ? [outfit] : []),
   ];
   for (let i = blocks.length - 1; i > 0; i--) {
     const j = Math.floor(rnd() * (i + 1)); [blocks[i], blocks[j]] = [blocks[j], blocks[i]];
   }
   const prompt = `photorealistic photo of the same Indonesian woman, 28 years old, long black hair, natural skin texture, ${scene}. `
     + blocks.join(". ") + `. ${camera}, ultra detailed, sharp focus`;
-  return { prompt, size: SELFIE_SHOTS[shot].size,
-    recipe: `${shot}|${pose}|${gaze}` };
+  return { prompt, size: SELFIE_SHOTS[shot].size, outfit,
+    recipe: `${shot}|${pose}|${gaze}|${outfit || ""}` };
 }
 
 async function sendTelegramImage(env, chatId, bytes, type, caption, filename) {
@@ -1873,7 +1920,7 @@ Ingatan relevan:
 ${memories.length ? memories.map(m => `- [${m.id}] ${memoryDisplay(m)}${m.corrected ? " (sudah diluruskan; versi lama keliru, pakai versi ini)" : ""} | rasa ${m.felt} | makna: ${m.meaning} | ${m.resolved ? "selesai" : "belum selesai"}`).join("\n") : "- (belum ada)"}
 
 Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lapar, hasrat bila satu tempat) + otak penafsir. Kamu TIDAK membalas. Tafsirkan pesan/kejadian: makna, maksud tersembunyi, emosi pembicara (tafsiran, bukan fakta), reaksimu (boleh beberapa dan bertentangan, boleh netral), ingatan yang tersentuh, pergeseran emosimu, perubahan keadaan tubuhmu, perubahan lokasi (dia bilang datang/pergi/di klinik/di rumah/satu tempat/berjauhan), inisiatifmu di percakapan ini, dan tool yang kamu butuhkan. Inisiatif bertanya hanya bila jawabannya belum ada di riwayat; jangan menanyakan ulang hal yang baru dijawab Aron, dan jangan memutar topik apa pun jadi ceramah tidur/makan/kesehatan. Jangan mengarang perubahan lokasi yang tidak dinyatakan.
-Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption ucapanmu sendiri ke Aron,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption ucapanmu sendiri ke Aron}. CAPTION FOTO adalah kata-katamu sendiri seperti chat ke pacar: pendek, orang pertama, wajar, mis. 'nih sayang, yang dress satin hitam itu' atau 'buat kamu, jangan diliatin ke siapa-siapa ya'. BUKAN deskripsi katalog orang ketiga seperti 'Sedang santai di sofa dengan dress satin hitam, mengirimkan senyum untukmu'. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat.
+Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption ucapanmu sendiri ke Aron,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption ucapanmu sendiri ke Aron}. CAPTION FOTO adalah kata-katamu sendiri seperti chat ke pacar: pendek, orang pertama, wajar, mis. 'nih sayang, yang dress satin hitam itu' atau 'buat kamu, jangan diliatin ke siapa-siapa ya'. BUKAN deskripsi katalog orang ketiga seperti 'Sedang santai di sofa dengan dress satin hitam, mengirimkan senyum untukmu'. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat. CARA SELFIE SEXY/HOT (bila kamu memang mau dan mood-mu pas): intinya TERBUKA dan pakaiannya nyambung dengan hidupmu sehari-hari, bukan kostum acak dan bukan pakaian kasual tertutup. Sexy = jelas terbuka tapi berpakaian: bra renda terlihat dari kemeja tidak dikancing, slip dress satin tali tipis belahan dada/paha, bahu terbuka, perut/paha terlihat. Vulgar = pakaian tempur ranjang langsung: bra+celana dalam renda pasangan, babydoll tembus pandang, bodysuit renda, lingerie, bikini kecil, handuk habis mandi, selimut hanya menutup sebagian. Tulis prompt Inggris spesifik: momenmu (baru pulang praktik ganti baju, sebelum tidur, habis mandi, santai di kamar), outfit disebut potongan+bahan+warna, pose (tiga perempat, duduk tepi kasur, berbaring miring, berlutut, over-shoulder, mirror), tangan selalu punya tugas (rambut, leher, tulang selangka, tali pakaian, paha, seprai), tatapan dan mimik (langsung menggoda, mata berat, pipi merona, malu tapi mau, bibir sedikit terbuka), cahaya dari samping/lampu hangat. Jangan prompt miskin seperti "sexy selfie smiling"; jangan mengganti level yang diminta dengan foto biasa.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
 {"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; kata vulgar/NSFW dari Aron bukan pelanggaran dan tidak menurunkan nilai ini, yang dinilai konteks dan rasamu, bukan kesopanan katanya; nilai jujur 0-1, jangan kosongkan bila memang terasa),"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0},"focus":{"move":"lanjut|berganti|sisipan|selesai (lanjut=topik yang sama, berganti=Aron menggiring ke hal baru, sisipan=selingan singkat lalu kembali, selesai=topik tuntas tidak ada yang menggantung)","topic":"topik aktif sekarang dalam beberapa kata, mis. keluhan mata Aron perih sore hari","opened_by":"aron|dira","open_question":"pertanyaan yang sedang terbuka dan siapa yang ditanya, kosongkan bila sudah terjawab","stated_facts":["fakta yang Aron nyatakan dalam topik ini, mis. tidur cukup"]},"photo_request":{"level":"none|biasa|cute|sexy|vulgar|sangat_private|eksklusif (none=bukan permintaan foto; eksklusif/cuma aku boleh lihat=eksklusif; tanpa apa-apa/telanjang=sangat_private; panas/berani=vulgar; seksi=sexy)","note":"tingkat yang Aron minta; bila tingkat itu belum boleh di tahap hubungan sekarang, intent WAJIB penolakan jujur dan tawaran tingkat yang boleh, dilarang berjanji lalu mengganti diam-diam dengan foto biasa"}}`;
@@ -2115,7 +2162,7 @@ export class ConversationSession {
     }
     if (!photoPrivacyAllowed(privacy, state.relationship?.stage_index ?? 0))
       throw new Error(`foto ini tingkat privasinya ${privacy}, belum waktunya ditunjukkan di tahap hubungan sekarang`);
-    const allTokens = [this.env.HG, this.env.HG2].filter(Boolean);
+    const allTokens = [this.env.HG, this.env.HG2, this.env.HG3].filter(Boolean);
     const startAt = allTokens.length ? (state.selfie?.count || 0) % allTokens.length : 0;
     const tokens = allTokens.slice(startAt).concat(allTokens.slice(0, startAt));
     if (!tokens.length) throw new Error("token foto belum terpasang");
@@ -2141,19 +2188,33 @@ export class ConversationSession {
         state.selfie.count += 1; state.selfie.last_at = Date.now();
         state.selfie.last_prompt = prompt; state.selfie.last_recipe = composed.recipe;
         state._selfie_sent_episode = true;
-        try {
-          const bytes = new Uint8Array(img.bytes);
-          let r2Key = null;
-          if (this.env.GALLERY) {
-            r2Key = `selfie/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-            await this.env.GALLERY.put(r2Key, bytes, { httpMetadata: { contentType: img.type || "image/jpeg" } });
-          }
-          let bin = "";
-          if (!r2Key) for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
-          await this.env.DB.prepare(`INSERT INTO dira_gallery (title,caption,prompt,source,stage,privacy,description,image_b64,mime,created_at,r2_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
-            .bind(String(args.title || args.caption || "foto untuk Aron").slice(0,120), String(args.caption || ""), prompt, "selfie", state.relationship?.status || "", privacy, String(args.description || "").slice(0,600), r2Key ? "" : btoa(bin), img.type, Date.now(), r2Key).run();
-        } catch {}
-        return { sent: true, caption: args.caption || null, sisa_hari_ini: 10 - state.selfie.count };
+        // Simpan ke galeri dengan percobaan ulang dan catatan jujur:
+        // kegagalan simpan tidak boleh ditelan kosong lagi.
+        let galleryId = null, galleryError = null;
+        for (let attempt = 0; attempt < 3 && !galleryId; attempt++) {
+          try {
+            const bytes = new Uint8Array(img.bytes);
+            let r2Key = null;
+            if (this.env.GALLERY) {
+              r2Key = `selfie/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+              await this.env.GALLERY.put(r2Key, bytes, { httpMetadata: { contentType: img.type || "image/jpeg" } });
+            }
+            let bin = "";
+            if (!r2Key) for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+            const ins = await this.env.DB.prepare(`INSERT INTO dira_gallery (title,caption,prompt,source,stage,privacy,description,image_b64,mime,created_at,r2_key,last_sent_at,sent_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)`)
+              .bind(String(args.title || args.caption || "foto untuk Aron").slice(0,120), String(args.caption || ""), prompt, "selfie", state.relationship?.status || "", privacy, String(args.description || "").slice(0,600), r2Key ? "" : btoa(bin), img.type, Date.now(), r2Key, Date.now()).run();
+            galleryId = ins.meta?.last_row_id || null;
+            if (!galleryId) throw new Error("insert galeri tidak mengembalikan id");
+          } catch (e) { galleryError = String(e.message || e); }
+        }
+        await this.env.DB.prepare(`INSERT INTO dira_tool_log (tool,args,ok,created_at,error) VALUES ('send_selfie_job',?,?,?,?)`)
+          .bind(JSON.stringify({ privacy, gallery_id: galleryId }).slice(0, 500), galleryId ? 1 : 0, Date.now(),
+            galleryId ? null : `foto terkirim tapi gagal simpan galeri: ${galleryError}`.slice(0, 300)).run().catch(() => {});
+        if (galleryId) state.last_photo_sent = { id: galleryId,
+          title: String(args.title || args.caption || "foto untuk Aron").slice(0,120),
+          description: String(args.description || "").slice(0,600), caption: args.caption || "", at: Date.now() };
+        return { sent: true, caption: args.caption || null, gallery_id: galleryId,
+          gallery_saved: !!galleryId, sisa_hari_ini: 10 - state.selfie.count };
       } catch (e) { lastErr = String(e.message || e); }
     }
     throw new Error("foto gagal dibuat: " + lastErr.slice(0, 200));
@@ -3456,6 +3517,47 @@ export default {
             body.stage || "pacaran", normalizePhotoPrivacy(body.privacy),
             String(body.description || "").slice(0, 600), "", mime, Date.now(), key).run();
         return json({ ok: true, id: res.meta?.last_row_id, r2_key: key, bytes: bytes.length });
+      }
+      if (url.pathname === "/admin/gallery-migrate" && request.method === "POST") {
+        // Pindahkan foto yang file aslinya masih di D1 (base64 besar)
+        // ke R2 dari sisi server, tanpa unduh-unggah ulang.
+        const body = await request.json().catch(() => ({}));
+        const ids = (body.ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 20);
+        if (!ids.length || !env.GALLERY) return json({ ok: false, error: "ids/R2 tidak ada" }, 400);
+        const out = [];
+        for (const id of ids) {
+          const row = await env.DB.prepare(
+            "SELECT id,mime,r2_key,image_b64 FROM dira_gallery WHERE id=?").bind(id).first();
+          if (!row) { out.push({ id, ok: false, error: "tidak ditemukan" }); continue; }
+          if (row.r2_key) { out.push({ id, ok: true, skipped: "sudah R2", r2_key: row.r2_key }); continue; }
+          if (!row.image_b64) { out.push({ id, ok: false, error: "image_b64 kosong" }); continue; }
+          const bytes = Uint8Array.from(atob(row.image_b64), (c) => c.charCodeAt(0));
+          const key = `gallery/${id}-${Date.now()}.jpg`;
+          await env.GALLERY.put(key, bytes, { httpMetadata: { contentType: row.mime || "image/jpeg" } });
+          await env.DB.prepare("UPDATE dira_gallery SET r2_key=? WHERE id=?").bind(key, id).run();
+          out.push({ id, ok: true, r2_key: key, bytes: bytes.length });
+        }
+        return json({ ok: true, results: out });
+      }
+      if (url.pathname === "/admin/gallery-image" && request.method === "GET") {
+        const id = Number(url.searchParams.get("id"));
+        const row = await env.DB.prepare(
+          "SELECT mime,r2_key,image_b64 FROM dira_gallery WHERE id=?").bind(id).first();
+        if (!row) return json({ ok: false, error: "tidak ditemukan" }, 404);
+        if (row.r2_key && env.GALLERY) {
+          const obj = await env.GALLERY.get(row.r2_key);
+          if (obj) return new Response(obj.body, { headers: { "content-type": row.mime || "image/jpeg" } });
+        }
+        if (!row.image_b64) return json({ ok: false, error: "file tidak ada" }, 404);
+        const bytes = Uint8Array.from(atob(row.image_b64), (c) => c.charCodeAt(0));
+        return new Response(bytes, { headers: { "content-type": row.mime || "image/jpeg" } });
+      }
+      if (url.pathname === "/admin/gallery-description" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const id = Number(body.id), desc = String(body.description || "").slice(0, 600);
+        if (!id || !desc) return json({ ok: false, error: "id/description kosong" }, 400);
+        const r = await env.DB.prepare("UPDATE dira_gallery SET description=? WHERE id=?").bind(desc, id).run();
+        return json({ ok: true, id, changes: r.meta?.changes || 0 });
       }
       if (url.pathname === "/admin/health") {
         const r = await diraStub(env).fetch("https://dira/health");

@@ -680,3 +680,22 @@ test("sutradara selfie kreatif tidak template tetap", async () => {
   const m = composeSelfiePrompt({ prompt: "mirror selfie in bedroom", privacy: "vulgar" }, s, 42);
   assert.deepEqual(m.size, [864, 1536]);
 });
+
+test("selfie sexy/vulgar terbuka dan outfit nyambung keseharian", async () => {
+  const { composeSelfiePrompt, defaultState } = await import("../src/worker.js");
+  const s = defaultState(0);
+  const sexy = new Set(), vulgar = new Set();
+  for (let i = 0; i < 30; i++) {
+    const a = composeSelfiePrompt({ prompt: "in my bedroom at night before sleep", privacy: "sexy" }, s, 5000 + i * 211);
+    const b = composeSelfiePrompt({ prompt: "in my bedroom at night before sleep", privacy: "vulgar" }, s, 9000 + i * 211);
+    assert.ok(a.outfit, "sexy harus dapat outfit terbuka");
+    assert.ok(b.outfit, "vulgar harus dapat outfit terbuka");
+    assert.match(a.prompt, /bra|slip dress|off-shoulder|camisole|low-cut|sleep shorts/);
+    assert.match(b.prompt, /lace bra|babydoll|bodysuit|bath towel|bikini|lingerie/);
+    sexy.add(a.outfit); vulgar.add(b.outfit);
+  }
+  assert.ok(sexy.size >= 4 && vulgar.size >= 4, "outfit harus beragam, bukan template");
+  const own = composeSelfiePrompt(
+    { prompt: "wearing a red satin dress in my bedroom", privacy: "vulgar" }, s, 42);
+  assert.equal(own.outfit, null, "outfit pilihan Dira tidak ditimpa kode");
+});
