@@ -526,3 +526,31 @@ test("sideEffectAlreadyDone: tindakan luar tidak diulang setelah interupsi", asy
   assert.equal(sideEffectAlreadyDone(
     [{ tool: "send_selfie", result: { ok: false } }], { name: "send_selfie" }), false);
 });
+
+test("penantian selektif: hanya ujaran yang membuka pasangan yang menunggu", async () => {
+  const { awaitingFromReply, awaitingFeltStage, awaitingEmotionShift, defaultState } =
+    await import("../src/worker.js");
+  const s = defaultState(0); s.relationship.stage_index = 5;
+  const noon = Date.UTC(2026, 11, 17, 5, 0); // 12.00 WIB
+  // Sapaan dan pernyataan penutup tidak menuntut tanggapan.
+  assert.equal(awaitingFromReply(s, ["hai sayang, aku baru selesai praktik"], {}, [], noon), null);
+  assert.equal(awaitingFromReply(s, ["oke deh, istirahat yang cukup ya"], {}, [], noon), null);
+  // Pertanyaan sungguhan menunggu.
+  const q = awaitingFromReply(s, ["kamu hari ini jadi pulang jam berapa?"],
+    { initiative: { type: "follow_up_question" } }, [], noon);
+  assert.equal(q.kind, "pertanyaan");
+  // Foto yang dikirim menunggu dilihat/ditanggapi, bobotnya lebih besar.
+  const f = awaitingFromReply(s, ["nih buat kamu"],
+    {}, [{ tool: "send_gallery_photo" }], noon);
+  assert.equal(f.kind, "foto");
+  assert.ok(f.weight > q.weight);
+  // Diam di dalam ambang belum terasa; melewatinya naik bertahap.
+  assert.equal(awaitingFeltStage(q, noon + 10 * 60000), 0);
+  assert.equal(awaitingFeltStage(q, noon + (q.threshold_min + 30) * 60000), 1);
+  assert.equal(awaitingFeltStage(q, noon + (q.threshold_min + 300) * 60000), 2);
+  assert.equal(awaitingFeltStage(q, noon + (q.threshold_min + 900) * 60000), 3);
+  // Emosi diam: gelisah dulu, kecewa kemudian, bukan langsung marah.
+  assert.ok(awaitingEmotionShift(q, 1).anxiety > 0);
+  assert.ok(awaitingEmotionShift(q, 2).disappointment > 0);
+  assert.equal(awaitingEmotionShift(q, 0).anxiety, undefined);
+});

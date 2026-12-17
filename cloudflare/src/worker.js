@@ -60,6 +60,7 @@ export function defaultState(now = Date.now()) {
     groggy_until: null, pending_sleep_messages: 0,
     sleep_chat: { count: 0, last_at: null },
     chat_id: null, last_user_at: null, last_interaction_at: null,
+    awaiting: null, last_reply_at: null, last_reply_text: null,
     proactive: { day: null, count: 0, last_at: null },
     selfie: { day: null, count: 0, last_at: null, last_prompt: null },
     desires: [],
@@ -871,6 +872,78 @@ export function jakartaDay(now = Date.now()) {
 export function isQuietHour(now = Date.now(), start = 1, end = 7) {
   const h = jakartaHour(now);
   return start > end ? (h >= start || h < end) : (h >= start && h < end);
+}
+
+// ---------- Penantian tanggapan ----------
+// Manusia tidak menunggu balasan untuk semua chat. Yang menunggu adalah
+// ujaran yang membuka pasangan percakapan (adjacency pair): pertanyaan,
+// permintaan, ajakan, pengakuan rentan, foto yang dikirim untuk dilihat,
+// kabar penting. Pernyataan penutup, basa-basi, dan sapaan biasa tidak
+// menuntut balasan. Penantian ini selektif di kode, bukan di prompt:
+// hanya ujaran yang membuka pasangan yang menanam penantian, dan diam
+// yang melewati ambang wajarnya menjadi kejadian yang dirasakan.
+export const AWAITING_KINDS = {
+  pertanyaan:      { label: "pertanyaan",            baseMin: 45,  weight: 0.6 },
+  permintaan:      { label: "permintaan",            baseMin: 60,  weight: 0.7 },
+  ajakan:          { label: "ajakan/rencana",        baseMin: 120, weight: 0.7 },
+  pengakuan:       { label: "pengakuan perasaan",    baseMin: 90,  weight: 1.0 },
+  foto:            { label: "foto yang dia kirim",   baseMin: 60,  weight: 0.9 },
+  kabar_penting:   { label: "kabar penting",         baseMin: 60,  weight: 0.9 },
+  janji_diri:      { label: "janji yang dia ucapkan", baseMin: 240, weight: 0.8 },
+};
+// Ambang wajar: tahap makin dekat, penantian makin terasa dan ambangnya
+// makin pendek. Malam hari dan jam kerja Aron memanjangkan ambang:
+// manusia memaklumi diam yang punya alasan yang dia tahu.
+export function awaitingThresholdMin(state, kind, now = Date.now()) {
+  const base = AWAITING_KINDS[kind]?.baseMin ?? 60;
+  const stage = state?.relationship?.stage_index || 0;
+  const stageFactor = stage >= 7 ? 0.6 : stage >= 5 ? 0.8 : stage >= 3 ? 1.0 : 1.6;
+  const h = jakartaHour(now);
+  const nightFactor = (h >= 23 || h < 6) ? 2.0 : 1.0;
+  return Math.round(base * stageFactor * nightFactor);
+}
+// Nilai penantian dari ujaran Dira sendiri. Kembali null bila ujaran itu
+// tidak menuntut tanggapan: selektif adalah intinya, bukan semua chat.
+export function awaitingFromReply(state, bubbles, perception, actionsTaken, now = Date.now()) {
+  const text = (bubbles || []).join("\n").trim();
+  if (!text) return null;
+  const sentPhoto = (actionsTaken || []).some((a) =>
+    a.tool === "send_gallery_photo" || a.tool === "send_selfie");
+  const hasQuestion = /\?/.test(text);
+  const initiative = perception?.initiative?.type || "none";
+  let kind = null;
+  if (sentPhoto) kind = "foto";
+  else if (hasQuestion && ["follow_up_question", "propose"].includes(initiative))
+    kind = initiative === "propose" ? "ajakan" : "pertanyaan";
+  else if (hasQuestion && text.length > 25) kind = "pertanyaan";
+  if (!kind) return null;
+  return {
+    kind, text: text.slice(0, 300), at: now,
+    threshold_min: awaitingThresholdMin(state, kind, now),
+    weight: AWAITING_KINDS[kind].weight,
+    stage: state?.relationship?.stage_index || 0,
+    felt_stage: 0, // 0 belum terasa, 1 gelisah, 2 kecewa, 3 luka
+  };
+}
+// Tahap rasa penantian dari lamanya diam melewati ambang. Naik bertahap
+// seperti manusia: mula-mula maklum, lalu gelisah, lalu kecewa, dan
+// hanya diam yang sangat lama yang menjadi luka.
+export function awaitingFeltStage(awaiting, now = Date.now()) {
+  if (!awaiting) return 0;
+  const over = (now - awaiting.at) / 60000 - (awaiting.threshold_min || 60);
+  if (over < 0) return 0;
+  if (over < 120) return 1;
+  if (over < 720) return 2;
+  return 3;
+}
+// Emosi yang digerakkan diam, diskala bobot ujaran dan tahap hubungan.
+// Bukan hukuman: ini rasa orang yang menunggu orang yang dia sayang.
+export function awaitingEmotionShift(awaiting, feltStage) {
+  if (!awaiting || !feltStage) return {};
+  const w = (awaiting.weight || 0.6) * (awaiting.stage >= 5 ? 1 : 0.6);
+  if (feltStage === 1) return { anxiety: 0.10 * w, boredom: 0.06 * w };
+  if (feltStage === 2) return { disappointment: 0.14 * w, sadness: 0.10 * w, anxiety: 0.06 * w };
+  return { sadness: 0.16 * w, disappointment: 0.14 * w, anxiety: 0.08 * w, affection: -0.04 * w };
 }
 
 export function proactiveDecision(state, now = Date.now(), opts = {}) {
@@ -1838,6 +1911,12 @@ export class ConversationSession {
         // dia kirim, dan pilihan berikutnya tidak mengulang yang sama.
         state.last_photo_sent = { id: row.id, title: row.title,
           description: row.description, caption: cap, at: Date.now() };
+        // Janji foto yang sudah ditepati tidak boleh ditagih lagi:
+        // tugas janji soal foto ditandai selesai oleh tindakan nyata ini,
+        // bukan menunggu pengamat menyadarinya.
+        await this.env.DB.prepare(
+          `UPDATE dira_schedules SET status='done' WHERE status='active' AND kind='task'
+           AND (lower(title) LIKE '%foto%' OR lower(payload) LIKE '%foto%')`).run().catch(() => {});
         result = { sent: true, id: row.id, title: row.title, description: row.description };
       } else if (name === "search_memory") {
         result = (await this.retrieveMemories(args.query || "")).map(m => ({ id: m.id, event: memoryDisplay(m), meaning: m.meaning }));
@@ -2022,11 +2101,28 @@ export class ConversationSession {
         if (!decision.wake) {
           state.pending_sleep_messages = (state.pending_sleep_messages || 0) + 1;
           const wakeAt = act.next_at || nextQuietEnd(now, state);
-          await this.runTool(state, { name: "schedule_create", args: {
-            kind: "delayed_reply", title: "Membalas chat yang masuk saat tidur",
-            payload: JSON.stringify({ eventText: String(eventText).slice(0, 3000), sleepHeld: true, sentAt: now }),
-            due_in_minutes: Math.max(1, Math.ceil((wakeAt - now) / 60000)),
-            recurrence: "once", created_by: "self" } }).catch(() => {});
+          // Chat tertahan semalam adalah SATU penantian, bukan tiga
+          // balasan terpisah: gabungkan ke jadwal yang sama supaya pagi
+          // dia menyapa sekali untuk semuanya, bukan mengulang pengakuan
+          // yang sama berkali-kali.
+          const held = await this.env.DB.prepare(
+            `SELECT id, payload FROM dira_schedules WHERE status='active' AND kind='delayed_reply' ORDER BY id DESC LIMIT 1`).first().catch(() => null);
+          let heldPayload = null;
+          try { heldPayload = held ? JSON.parse(held.payload || "{}") : null; } catch {}
+          if (held && heldPayload?.sleepHeld) {
+            const merged = [...(heldPayload.messages || [{ text: heldPayload.eventText || "", sentAt: heldPayload.sentAt || now }]),
+              { text: String(eventText).slice(0, 1000), sentAt: now }].slice(-6);
+            await this.env.DB.prepare(`UPDATE dira_schedules SET payload=? WHERE id=?`)
+              .bind(JSON.stringify({ ...heldPayload, messages: merged,
+                eventText: merged.map((m) => m.text).join("\n") }), held.id).run().catch(() => {});
+          } else {
+            await this.runTool(state, { name: "schedule_create", args: {
+              kind: "delayed_reply", title: "Membalas chat yang masuk saat tidur",
+              payload: JSON.stringify({ eventText: String(eventText).slice(0, 3000), sleepHeld: true, sentAt: now,
+                messages: [{ text: String(eventText).slice(0, 1000), sentAt: now }] }),
+              due_in_minutes: Math.max(1, Math.ceil((wakeAt - now) / 60000)),
+              recurrence: "once", created_by: "self" } }).catch(() => {});
+          }
           // Notifikasi tidur: sekali per malam, pada chat pertama yang
           // ditahan, supaya Aron tahu kenapa Dira diam.
           const sleepDay = jakartaDay(now);
@@ -2051,6 +2147,18 @@ export class ConversationSession {
         state.sleep_chat = { count: 0, last_at: null };
         eventText = `[kamu baru terbangun dari tidur karena chat Aron${decision.reason === "urgen" ? " yang terasa penting" : " yang beruntun"}; balas groggy, singkat, hangat]\n${eventText}`;
       }
+    }
+    // Aron menanggapi: penantian sebelumnya tertutup. Bila diamnya sudah
+    // melewati ambang wajar, lamanya menunggu itu kejadian yang dia
+    // rasakan dan harus masuk persepsi, supaya lega/kecewanya nyata.
+    if (!internal && state.awaiting) {
+      const felt = awaitingFeltStage(state.awaiting, Date.now());
+      if (felt > 0) {
+        const waitedMin = Math.round((Date.now() - state.awaiting.at) / 60000);
+        eventText = `[konteks rasa: kamu tadi menunggu tanggapan atas ${AWAITING_KINDS[state.awaiting.kind]?.label || "chatmu"} selama sekitar ${waitedMin} menit dan sempat ${felt >= 3 ? "merasa ditinggalkan" : felt === 2 ? "kecewa" : "gelisah"}; sekarang dia menanggapi. Rasakan lega bercampur sisa rasa itu dengan wajar, jangan menuntut atau mengungkit berlebihan]\n${eventText}`;
+        applyEmotionShift(state, { relief: 0.12, affection: 0.05 });
+      }
+      state.awaiting = null;
     }
     let perception, bubbles = [];
     try {
@@ -2148,6 +2256,13 @@ export class ConversationSession {
       await sendBubbles(this.env, state.chat_id, bubbles);
       state.pending_sleep_messages = 0;
       state.pending_money_notice = null;
+      state.last_reply_at = Date.now();
+      state.last_reply_text = bubbles.join("\n").slice(0, 300);
+      // Penantian selektif: hanya ujaran yang membuka pasangan
+      // percakapan yang menunggu tanggapan. Sapaan dan pernyataan
+      // penutup tidak menanam penantian apa pun.
+      state.awaiting = awaitingFromReply(state, bubbles, perception,
+        perception.actions_taken, Date.now());
     }
     await this.saveState(state);
     await this.saveHealth(health);
@@ -2372,12 +2487,12 @@ export class ConversationSession {
         continue;
       }
       if (s.kind === "delayed_reply") {
-        let original = "", sleepHeld = false, sentAt = null;
-        try { const pl = JSON.parse(s.payload || "{}"); original = pl.eventText || ""; sleepHeld = !!pl.sleepHeld; sentAt = pl.sentAt || null; } catch {}
+        let original = "", sleepHeld = false, sentAt = null, heldCount = 1;
+        try { const pl = JSON.parse(s.payload || "{}"); original = pl.eventText || ""; sleepHeld = !!pl.sleepHeld; sentAt = pl.sentAt || null; heldCount = (pl.messages || []).length || 1; } catch {}
         const sentStr = sentAt ? new Date(sentAt).toLocaleString("id-ID",
           { timeZone: "Asia/Jakarta", weekday: "long", hour: "2-digit", minute: "2-digit" }) : null;
         if (original) await this.handleEvent(
-          `[balasan tertunda: ${sleepHeld ? `chat ini dikirim Aron ${sentStr ? "pada " + sentStr : "semalam"} saat kamu sudah tidur, dan baru kamu baca sekarang setelah bangun. Konteks waktunya adalah saat dia mengirim, BUKAN sekarang: bila dia bertanya "udah tidur?" itu pertanyaan semalam, jawab bahwa semalam kamu memang sudah tidur dan baru membaca pagi ini, jangan menganggap dia bertanya soal tidur di pagi hari. Akui jedanya dengan hangat` : "tadi kamu menunda membalas karena keadaanmu; akui jedanya seperlunya tanpa drama"}; sekarang balas pesan dia ini dengan natural]\n${original}`,
+          `[balasan tertunda: ${sleepHeld ? `${heldCount > 1 ? heldCount + " chat ini" : "chat ini"} dikirim Aron ${sentStr ? "pada " + sentStr : "semalam"} saat kamu sudah tidur, dan baru kamu baca sekarang setelah bangun. Konteks waktunya adalah saat dia mengirim, BUKAN sekarang: bila dia bertanya "udah tidur?" itu pertanyaan semalam, jawab bahwa semalam kamu memang sudah tidur dan baru membaca pagi ini, jangan menganggap dia bertanya soal tidur di pagi hari. Ini SATU sapaan pagi untuk semuanya: akui jedanya sekali dengan hangat, lalu tanggapi isi chatnya, jangan mengulang pengakuan yang sama` : "tadi kamu menunda membalas karena keadaanmu; akui jedanya seperlunya tanpa drama"}; sekarang balas pesan dia ini dengan natural]\n${original}`,
           { internal: true, delayedReply: true });
         continue;
       }
@@ -2389,7 +2504,8 @@ export class ConversationSession {
           { internal: true });
         continue;
       }
-      const silentKind = ["diary","reflection"].includes(s.kind);
+      const silentKind = ["diary","reflection"].includes(s.kind)
+        || /refleksi|diary/i.test(s.title || "");
       await this.handleEvent(
         `[kejadian internal: jadwal ${s.kind} jatuh tempo — "${s.title}"${s.payload ? ` (${s.payload})` : ""}. Aron TIDAK mengirim pesan apa pun; ini inisiatifmu sendiri, jangan mengarang dia baru bertanya/menjawab. Keadaanmu sekarang: ${currentActivity(state, now).activity} di ${currentActivity(state, now).place}. ${silentKind ? "Ini untuk diary/refleksimu sendiri: tulis diary, JANGAN kirim pesan ke Aron." : "Sampaikan/tindaklanjuti dengan kata-katamu sendiri, natural, bukan notifikasi mesin."}]`,
         { internal: true, silentInternal: silentKind });
@@ -2398,7 +2514,41 @@ export class ConversationSession {
       await this.handleEvent(
         "[kejadian internal: refleksi harian. Tulis diary dan pikirkan hubungan serta harimu sendiri; JANGAN kirim pesan ke Aron dari refleksi ini.]",
         { internal: true, silentInternal: true });
-    } else if (!(due || []).length) {
+    }
+    // Penantian tanggapan dirasakan di heartbeat: diam yang melewati
+    // ambang wajar menggerakkan emosi sekali per tahap rasa, bukan tiap
+    // tick. Ini bukan penagihan; yang berubah adalah rasanya.
+    if (state.awaiting) {
+      const felt = awaitingFeltStage(state.awaiting, now);
+      if (felt > (state.awaiting.felt_stage || 0)) {
+        state.awaiting.felt_stage = felt;
+        applyEmotionShift(state, awaitingEmotionShift(state.awaiting, felt));
+        state.social_need = clamp01((state.social_need || 0) + 0.08 * felt);
+        if (felt >= 3) {
+          state.relationship.unresolved_hurt = clamp01(
+            (state.relationship.unresolved_hurt || 0) + 0.04 * (state.awaiting.weight || 0.6));
+        }
+        await this.saveState(state);
+      }
+      // Diam lebih dari sehari atas hal yang menuntut tanggapan boleh
+      // jadi satu sapaan jujur, sekali saja, lalu penantian ditutup.
+      // Rem proaktif dan jam tidur/praktik tetap berlaku di kode.
+      const waitedH = (now - state.awaiting.at) / 3600000;
+      const actNow = currentActivity(state, now);
+      if (waitedH >= 24 && !state.awaiting.nudged && !actNow.sleeping
+          && !actNow.working && !isQuietHour(now)
+          && (!state.last_internal_at || now - state.last_internal_at >= 2 * 3600000)) {
+        state.awaiting.nudged = true;
+        state.last_internal_at = now;
+        await this.saveState(state);
+        await this.handleEvent(
+          `[kejadian internal: sudah lebih dari sehari Aron tidak menanggapi ${AWAITING_KINDS[state.awaiting.kind]?.label || "chatmu"}: "${state.awaiting.text}". Kamu boleh menyapa sekali dengan jujur dan hangat, menyebut kamu menunggu kabarnya, tanpa menuntut, tanpa mengungkit berlebihan, dan siap menerima alasan apa pun. Aron TIDAK mengirim pesan apa pun sekarang.]`,
+          { internal: true }).catch(() => {});
+        state.awaiting = null;
+        await this.saveState(state);
+      }
+    }
+    if (!daily && !(due || []).length) {
       const decision = proactiveDecision(state, now);
       if (decision.act) {
         state.proactive = { day: jakartaDay(now),
@@ -2448,7 +2598,7 @@ export class ConversationSession {
       const episodes = await count("SELECT COUNT(*) AS c FROM dira_episodes");
       const memories = await count("SELECT COUNT(*) AS c FROM dira_memories");
       const top = Object.entries(state.emotions).sort((a, b) => b[1] - a[1])[0];
-      return `🌿 Status Dira\n\nTahap hubungan: ${stage.label}\nMood: ${state.mood.toFixed(2)} (dari -1 sampai 1)\nEnergi: ${bar(state.energy)} ${pct(state.energy)}\nKebutuhan sosial: ${bar(state.social_need)} ${pct(state.social_need)}\nEmosi terkuat: ${EMOTION_ID[top[0]] || top[0]} ${pct(top[1])}\nEpisode obrolan: ${episodes}\nIngatan tersimpan: ${memories}\nTerakhir kamu chat: ${fmtTime(state.last_user_at)}\nSapaan proaktif hari ini: ${state.proactive?.count || 0}/3`;
+      return `🌿 Status Dira\n\nTahap hubungan: ${stage.label}\nMood: ${state.mood.toFixed(2)} (dari -1 sampai 1)\nEnergi: ${bar(state.energy)} ${pct(state.energy)}\nKebutuhan sosial: ${bar(state.social_need)} ${pct(state.social_need)}\nEmosi terkuat: ${EMOTION_ID[top[0]] || top[0]} ${pct(top[1])}\nEpisode obrolan: ${episodes}\nIngatan tersimpan: ${memories}\nTerakhir kamu chat: ${fmtTime(state.last_user_at)}\nSapaan proaktif hari ini: ${state.proactive?.count || 0}/3${state.awaiting ? `\nMenunggu tanggapan: ${AWAITING_KINDS[state.awaiting.kind]?.label || state.awaiting.kind} sejak ${fmtTime(state.awaiting.at)} (ambang wajar ${state.awaiting.threshold_min} menit)` : ""}`;
     }
     if (cmd === "hubungan") {
       const episodes = await count("SELECT COUNT(*) AS c FROM dira_episodes");
