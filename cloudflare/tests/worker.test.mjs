@@ -643,3 +643,22 @@ test("tingkat foto cocok, ringkasan galeri, ucapan terakhir terbaca", async () =
   assert.ok(gallerySummaryPrompt(s).includes("total 3 foto"));
   assert.ok(lastReplyPrompt(s).includes("siap-siap foto"));
 });
+
+test("kalibrasi emosi dan level foto deterministik", async () => {
+  const { detectPhotoRequestLevel, normalizeEmotionShift, applyEmotionShift,
+    appraisalEmotionFloor, defaultState } = await import("../src/worker.js");
+  assert.equal(detectPhotoRequestLevel("kirim foto eksklusif kamu yg hot banget"), "eksklusif");
+  assert.equal(detectPhotoRequestLevel("yg ada tetek nya"), "eksklusif");
+  assert.equal(detectPhotoRequestLevel("foto kamu tanpa apa-apa"), "sangat_private");
+  assert.equal(detectPhotoRequestLevel("kirim foto seksi"), "sexy");
+  assert.equal(detectPhotoRequestLevel("lagi apa"), null);
+  assert.deepEqual(normalizeEmotionShift({ embarrassment: 0.2, excitement: 0.1, desire: 0.9 }),
+    { shame: 0.2, joy: 0.1 });
+  const s = defaultState(0); s.emotions.shame = 0.97; s.emotions.anger = 0.22;
+  applyEmotionShift(s, { shame: 0.35, relief: 0.35 });
+  assert.ok(s.emotions.shame < 0.975, "malu di atas 60% nyaris berhenti naik");
+  assert.ok(s.emotions.relief < 0.2, "lega diperkecil");
+  assert.ok(s.emotions.anger > 0.1, "marah tidak terhapus nol");
+  assert.ok(appraisalEmotionFloor({ exposed: 1 }).shame <= 0.14);
+  assert.ok(appraisalEmotionFloor({ relief: 1 }).relief <= 0.10);
+});
