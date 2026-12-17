@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import worker, { ConversationSession } from "../src/worker.js";
 import {
   parseKeys, parseIdList, parseJsonLoose, sanitizeSearchQuery, splitBubbles,
   defaultState, decayEmotions, applyEmotionShift, opennessProfile,
@@ -176,6 +177,117 @@ test("perceiveMedia: Gemini sukses, lalu fallback Groq Whisper untuk VN", async 
     assert.equal(besar.ok, false);
     assert.match(besar.failure, /terlalu besar/);
   } finally { globalThis.fetch = realFetch; }
+});
+
+test("/galeri menyimpan foto caption dan reply melalui webhook pemilik", async (t) => {
+  const rows = new Map();
+  const objects = new Map();
+  const replies = [];
+  let modelCalls = 0;
+  let modelFails = false;
+  const db = {
+    prepare(sql) {
+      return {
+        async run() {},
+        bind(...args) {
+          return {
+            async first() {
+              if (sql.startsWith("SELECT")) return rows.get(args[0]) || null;
+              assert.match(sql, /'telegram'/);
+              const [title, , privacy, description, mime, , key] = args;
+              assert.equal(objects.get(key).mime, mime);
+              if (rows.has(key)) return null;
+              const row = { id: rows.size + 1, title, privacy, description };
+              rows.set(key, row);
+              return row;
+            },
+          };
+        },
+      };
+    },
+  };
+  const env = {
+    ADMIN_TELEGRAM_USER_IDS: "9", TELEGRAM_WEBHOOK_SECRET: "secret",
+    TELEGRAM_BOT_TOKEN: "t", GEMINI_KEYS: "key",
+    DB: db,
+    GALLERY: {
+      async put(key, bytes, { httpMetadata }) {
+        objects.set(key, { bytes, mime: httpMetadata.contentType });
+      },
+    },
+  };
+  const data = new Map();
+  const session = new ConversationSession({
+    storage: { get: async (key) => data.get(key), put: async (key, value) => data.set(key, value) },
+    blockConcurrencyWhile: (fn) => fn(),
+  }, env);
+  env.CONVERSATION_SESSIONS = {
+    idFromName: () => "session",
+    get: () => ({ fetch: (url, options) => {
+      assert.notEqual(new URL(url).pathname, "/message", "upload tidak masuk percakapan");
+      return session.fetch(new Request(url, options));
+    } }),
+  };
+  const image = new Uint8Array([1, 2, 3, 4]);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith("/getFile")) {
+      const { file_id } = JSON.parse(options.body);
+      assert.ok(["photo-hd", "document"].includes(file_id));
+      return Response.json({ ok: true, result: { file_path: "photos/test", file_size: image.length } });
+    }
+    if (url.endsWith("/photos/test")) return new Response(image);
+    if (url.includes("generativelanguage")) {
+      modelCalls++;
+      assert.match(options.body, /mengatalogkan/);
+      assert.match(options.body, /AQIDBA==/);
+      if (modelFails) return new Response(null, { status: 503 });
+      const text = JSON.stringify({ title: "Sore di sofa", description: "Duduk di sofa hijau.", privacy: "sexy" });
+      return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+    }
+    if (url.endsWith("/sendMessage")) replies.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true });
+  });
+
+  const submit = async (fields, secret = "secret") => {
+    const pending = [];
+    const response = await worker.fetch(new Request("https://worker/telegram/webhook", {
+      method: "POST", headers: { "x-telegram-bot-api-secret-token": secret },
+      body: JSON.stringify({ update_id: fields.message_id, message: {
+        chat: { id: 9, type: "private" }, from: { id: 9 }, ...fields,
+      } }),
+    }), env, { waitUntil: (promise) => pending.push(promise) });
+    await Promise.all(pending);
+    return response.status;
+  };
+  const photo = [{ file_id: "thumbnail", file_size: 1 }, { file_id: "photo-hd", file_size: 4 }];
+  const upload = { message_id: 1, caption: "/galeri@DiraBot", photo };
+  assert.equal(await submit(upload, "wrong-secret"), 401);
+  await submit({ ...upload, from: { id: 10 } });
+  await submit({ ...upload, chat: { id: -8, type: "group" }, message_id: 8 });
+  assert.equal(modelCalls, 0);
+  await submit(upload);
+  assert.match(replies[0], /#1[\s\S]*Sore di sofa[\s\S]*Duduk di sofa hijau[\s\S]*sexy/);
+  assert.deepEqual(objects.get("gallery/telegram/9/1.jpg")?.bytes, image);
+  await submit(upload);
+  assert.equal(replies.length, 1);
+  assert.equal(modelCalls, 1);
+
+  await submit({ message_id: 2, text: "/galeri cute",
+    reply_to_message: { document: { file_id: "document", mime_type: "image/png" } } });
+  assert.match(replies[1], /#2[\s\S]*Privasi cute/);
+  assert.equal(objects.get("gallery/telegram/9/2.png")?.mime, "image/png");
+  await submit({ message_id: 3, text: "/galeri" });
+  assert.match(replies[2], /caption gambar/);
+  await submit({ message_id: 4, caption: "/galeri typo", photo });
+  assert.match(replies[3], /Pilihan privasinya/);
+  await submit({ message_id: 5, caption: "/galeri", photo: [{ file_id: "besar", file_size: 13 * 1024 ** 2 }] });
+  assert.match(replies[4], /melebihi 12 MB/);
+  assert.equal(modelCalls, 2);
+  modelFails = true;
+  await submit({ message_id: 6, caption: "/galeri", photo });
+  assert.match(replies[5], /belum bisa mendeskripsikan/);
+  assert.equal(rows.size, 2);
+  assert.equal(objects.size, 2);
 });
 
 test("tubuh fisik dan profil kedekatan mengikuti tahap", () => {
