@@ -1422,80 +1422,63 @@ async function sendTelegramImage(env, chatId, bytes, type, caption, filename) {
   }
 }
 
-async function gradioUpload(base, auth, faceBytes) {
-  for (const path of ["/gradio_api/upload", "/upload"]) {
-    const up = new FormData();
-    up.append("files", new Blob([faceBytes], { type: "image/jpeg" }), "dira-face.jpg");
-    const r = await fetch(base + path, { method: "POST", headers: auth, body: up });
-    const j = await r.json().catch(() => null);
-    if (r.ok && j?.[0]) return j[0];
-    if (r.status !== 404) throw new Error("upload wajah gagal " + r.status);
-  }
-  throw new Error("upload wajah gagal 404");
-}
+async function qwenImageEdit(token, faceBytes, prompt, size) {
+  const base = "https://devsuman-sumanonline-qwen-image-2-1-uncensored.hf.space";
+  const api = base + "/gradio_api";
+  const headers = { "X-HF-Authorization": "Bearer " + token };
+  const requestOptions = { headers, redirect: "error" };
+  const upload = new FormData();
+  upload.append("files", new Blob([faceBytes], { type: "image/jpeg" }), "dira-face.jpg");
+  const uploaded = await fetch(api + "/upload", { ...requestOptions, method: "POST", body: upload });
+  if (!uploaded.ok) throw new Error("unggah wajah ke Qwen gagal " + uploaded.status);
+  const [path] = await uploaded.json();
+  if (!path) throw new Error("Qwen tidak mengembalikan lokasi file wajah");
 
-async function pulidFlux(token, faceBytes, prompt, size = [1024, 1536]) {
-  const base = "https://yanze-pulid-flux.hf.space";
-  const auth = { Authorization: `Bearer ${token}` };
-  const uploadedPath = await gradioUpload(base, auth, faceBytes);
-  const session = "dira-" + Math.random().toString(36).slice(2, 12);
-  const joinR = await fetch(base + "/gradio_api/queue/join", {
-    method: "POST", headers: { ...auth, "Content-Type": "application/json" },
-    body: JSON.stringify({ session_hash: session, fn_index: 4, data: [
+  const ratio = size[0] / size[1];
+  const aspectRatio = Math.abs(ratio - 3 / 4) < Math.abs(ratio - 9 / 16)
+    ? "Portrait · 3:4 (864x1152)"
+    : "Portrait · 9:16 (768x1344)";
+  const submitted = await fetch(api + "/call/v2/edit", {
+    ...requestOptions,
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      image: { path, orig_name: "dira-face.jpg", mime_type: "image/jpeg", meta: { _type: "gradio.FileData" } },
       prompt,
-      { path: uploadedPath, orig_name: "dira-face.jpg", mime_type: "image/jpeg", meta: { _type: "gradio.FileData" } },
-      0, 4, String(Math.floor(Math.random() * 100000)), 1, size[0], size[1], 28, 1.0,
-      "bad quality, worst quality, blurry, text, signature, watermark, extra limbs, deformed hands, extra fingers, plastic skin, cartoon, illustration, different face", 1, 512,
-    ] }),
+      lora_adapter: "None (Base Uncensored)",
+      lora_strength: 1.0,
+      custom_repo: "",
+      custom_file: "",
+      aspect_ratio: aspectRatio,
+      steps: 30,
+      seed: 42,
+      randomize_seed: true,
+    }),
   });
-  if (!joinR.ok) throw new Error("antre foto gagal " + joinR.status);
-  const streamR = await fetch(base + "/gradio_api/queue/data?session_hash=" + session, { headers: auth, signal: AbortSignal.timeout(180000) });
-  const text = await streamR.text();
-  let completed = null;
-  for (const line of text.split("\n")) {
-    if (!line.startsWith("data:")) continue;
-    try { const ev = JSON.parse(line.slice(5)); if (ev.msg === "process_completed") completed = ev; } catch {}
-  }
-  if (!completed?.success) throw new Error(completed?.output?.error || "proses foto gagal");
-  const out = completed.output?.data?.[0];
-  const url = out?.url || (out?.path ? base + "/gradio_api/file=" + out.path : null);
-  if (!url) throw new Error("hasil foto tidak ada");
-  const imgR = await fetch(url, { headers: auth });
-  if (!imgR.ok) throw new Error("unduh foto gagal " + imgR.status);
-  return { bytes: await imgR.arrayBuffer(), type: imgR.headers.get("content-type") || "image/webp" };
-}
+  if (!submitted.ok) throw new Error("antre edit Qwen gagal " + submitted.status);
+  const { event_id: eventId } = await submitted.json();
+  if (!eventId) throw new Error("Qwen tidak mengembalikan ID antrean foto");
 
-
-async function instantId(token, faceBytes, prompt) {
-  const base = "https://instantx-instantid.hf.space";
-  const auth = { Authorization: `Bearer ${token}` };
-  const uploadedPath = await gradioUpload(base, auth, faceBytes);
-  const file = { path: uploadedPath, orig_name: "dira-face.jpg", mime_type: "image/jpeg", meta: { _type: "gradio.FileData" } };
-  const session = "dira-" + Math.random().toString(36).slice(2, 12);
-  const joinR = await fetch(base + "/queue/join", {
-    method: "POST", headers: { ...auth, "Content-Type": "application/json" },
-    body: JSON.stringify({ session_hash: session, fn_index: 2, data: [
-      file, file, prompt,
-      "(lowres, low quality, worst quality:1.2), watermark, deformed, ugly, blur",
-      "(No style)", 30, 0.8, 0.8, 0.4, 0.4, ["depth"], 5.0,
-      Math.floor(Math.random() * 100000), "EulerDiscreteScheduler", false, true,
-    ] }),
+  const stream = await fetch(api + "/call/edit/" + encodeURIComponent(eventId), {
+    ...requestOptions,
+    signal: AbortSignal.timeout(180000),
   });
-  if (!joinR.ok) throw new Error("antre foto gagal " + joinR.status);
-  const streamR = await fetch(base + "/queue/data?session_hash=" + session, { headers: auth, signal: AbortSignal.timeout(180000) });
-  const text = await streamR.text();
-  let completed = null;
-  for (const line of text.split("\n")) {
-    if (!line.startsWith("data:")) continue;
-    try { const ev = JSON.parse(line.slice(5)); if (ev.msg === "process_completed") completed = ev; } catch {}
-  }
-  if (!completed?.success) throw new Error(completed?.output?.error || "proses foto gagal");
-  const out = completed.output?.data?.[0];
-  const url = out?.url || (out?.path ? base + "/file=" + out.path : null);
-  if (!url) throw new Error("hasil foto tidak ada");
-  const imgR = await fetch(url, { headers: auth });
-  if (!imgR.ok) throw new Error("unduh foto gagal " + imgR.status);
-  return { bytes: await imgR.arrayBuffer(), type: imgR.headers.get("content-type") || "image/webp" };
+  if (!stream.ok) throw new Error("baca antrean Qwen gagal " + stream.status);
+  const events = (await stream.text()).split(/\r?\n\r?\n/);
+  const completed = events.find((event) => /^event: *complete\r?$/m.test(event));
+  if (!completed) throw new Error("proses edit Qwen gagal atau terputus");
+  const data = completed.split(/\r?\n/).filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trimStart()).join("\n");
+  const [image, status] = JSON.parse(data);
+  if (!image?.url && !image?.path) throw new Error(String(status || "hasil foto Qwen tidak ada"));
+
+  const imageUrl = new URL(image.url || "/gradio_api/file=" + encodeURI(image.path), base);
+  if (imageUrl.origin !== base) throw new Error("alamat hasil foto Qwen tidak valid");
+  const result = await fetch(imageUrl, requestOptions);
+  if (!result.ok) throw new Error("unduh foto Qwen gagal " + result.status);
+  const type = result.headers.get("content-type")?.split(";")[0] || image.mime_type;
+  if (!type?.startsWith("image/")) throw new Error("hasil edit Qwen bukan gambar");
+  return { bytes: await result.arrayBuffer(), type };
 }
 
 
@@ -2152,7 +2135,7 @@ export class ConversationSession {
     let lastErr = "";
     for (const token of tokens) {
       try {
-        const img = await pulidFlux(token, faceBytes, prompt, composed.size).catch(() => instantId(token, faceBytes, prompt));
+        const img = await qwenImageEdit(token, faceBytes, prompt, composed.size);
         await sendTelegramImage(this.env, state.chat_id, img.bytes, img.type,
           stripSpeakerLabels(args.caption || ""), "dira.jpg");
         state.selfie.count += 1; state.selfie.last_at = Date.now();
