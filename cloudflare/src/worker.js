@@ -2132,7 +2132,9 @@ export class ConversationSession {
     }
     if (!photoPrivacyAllowed(privacy, state.relationship?.stage_index ?? 0))
       throw new Error(`foto ini tingkat privasinya ${privacy}, belum waktunya ditunjukkan di tahap hubungan sekarang`);
-    const tokens = [this.env.HG, this.env.HG2].filter(Boolean);
+    const allTokens = [this.env.HG, this.env.HG2].filter(Boolean);
+    const startAt = allTokens.length ? (state.selfie?.count || 0) % allTokens.length : 0;
+    const tokens = allTokens.slice(startAt).concat(allTokens.slice(0, startAt));
     if (!tokens.length) throw new Error("token foto belum terpasang");
     if (!state.chat_id) throw new Error("chat pemilik belum dikenal");
     const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Jakarta" });
