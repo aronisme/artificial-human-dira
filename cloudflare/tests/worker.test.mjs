@@ -662,3 +662,21 @@ test("kalibrasi emosi dan level foto deterministik", async () => {
   assert.ok(appraisalEmotionFloor({ exposed: 1 }).shame <= 0.14);
   assert.ok(appraisalEmotionFloor({ relief: 1 }).relief <= 0.10);
 });
+
+test("sutradara selfie kreatif tidak template tetap", async () => {
+  const { composeSelfiePrompt, defaultState } = await import("../src/worker.js");
+  const s = defaultState(0);
+  const prompts = new Set(); const sizes = new Set();
+  for (let i = 0; i < 30; i++) {
+    const c = composeSelfiePrompt(
+      { prompt: "wearing a black satin dress at home", privacy: i % 2 ? "sexy" : "cute" },
+      s, 1000 + i * 137);
+    prompts.add(c.prompt); sizes.add(c.size.join("x"));
+    assert.ok(c.prompt.includes("black satin dress"));
+    assert.ok(c.size[0] >= 864 && c.size[1] >= 1280);
+  }
+  assert.ok(prompts.size >= 25, "kombinasi harus beragam");
+  assert.ok(sizes.size >= 2, "rasio mengikuti framing");
+  const m = composeSelfiePrompt({ prompt: "mirror selfie in bedroom", privacy: "vulgar" }, s, 42);
+  assert.deepEqual(m.size, [864, 1536]);
+});

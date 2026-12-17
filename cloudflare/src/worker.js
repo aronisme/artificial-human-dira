@@ -1312,6 +1312,116 @@ export async function callLLM(env, health, layer, messages, opts = {}) {
 // ---------- Telegram ----------
 
 
+// Sutradara selfie kreatif: bukan template tetap. Momen/outfit/mood dari
+// Dira sendiri, kode meracik kombinasi angle-pose-tangan-tatapan-mimik-
+// cahaya-framing dari banyak sumbu, menghindari kombinasi terakhir.
+const SELFIE_SHOTS = {
+  closeup: { size: [1024, 1280], framing: "intimate close-up selfie at arm's length, face filling the upper frame, one shoulder cropped" },
+  half: { size: [1024, 1536], framing: "waist-up selfie, body turned three-quarter to the camera" },
+  full: { size: [960, 1536], framing: "full-body shot showing the whole outfit head to toe" },
+  mirror: { size: [864, 1536], framing: "mirror selfie holding a smartphone beside her face, reflection filling the frame" },
+  seated: { size: [1024, 1536], framing: "seated selfie on the edge of a sofa or bed, knees angled to one side" },
+  reclining: { size: [1024, 1536], framing: "reclining selfie propped on one elbow, camera held above looking down" },
+  shoulder: { size: [1024, 1536], framing: "over-the-shoulder shot, body turned away, face looking back at the camera" },
+};
+const SELFIE_AXES = {
+  angle: ["camera slightly above eye level tilted down", "camera at chest height tilted up a little",
+    "off-center framing with her face on the left third", "off-center framing with her face on the right third",
+    "slight Dutch tilt for energy", "straight-on but chin lowered, eyes up"],
+  pose: ["weight shifted to one leg, opposite knee soft, hip dropped",
+    "one foot stepped forward, torso twisted slightly", "shoulders relaxed and dropped, head tilted",
+    "back arched subtly in an S-curve", "leaning one shoulder against a wall or door frame",
+    "mid-movement as if caught turning toward the camera"],
+  hand: ["free hand running through her hair", "fingertips resting on her collarbone",
+    "hand lightly holding the hem or strap of her outfit", "chin resting on her knuckles",
+    "hand on her hip with a relaxed wrist", "holding an iced coffee near her chest",
+    "fingers touching her lower lip", "arm hugging herself cozily"],
+  gaze: ["looking straight into the lens", "glancing sideways away from the camera",
+    "eyes lowered shyly then up at the lens", "looking at her own reflection",
+    "half-lidded relaxed gaze", "looking down at her outfit as if checking it"],
+  light: ["soft window light from the side, gentle shadows", "warm golden-hour sunlight across her face",
+    "warm bedroom lamp glow at night", "bright clean daylight, airy room",
+    "moody low light with a soft rim light on her hair", "direct flash, glossy night snapshot feel"],
+  hair: ["long black hair loose over one shoulder", "hair swept back showing her neck",
+    "soft waves falling across one cheek", "hair tucked behind one ear, small earring visible",
+    "messy just-woke-up hair strands across her forehead"],
+  camera: ["candid smartphone photo, slight grain, natural skin texture, no beauty filter",
+    "sharp smartphone photo, detailed fabric texture, realistic pores",
+    "soft film-like smartphone photo, warm tones, shallow depth of field"],
+};
+const SELFIE_MOOD = {
+  biasa: ["calm natural expression, small honest smile", "relaxed everyday look, lips closed, gentle eyes"],
+  cute: ["playful pout with a wink", "bright cheerful smile, cheeks slightly puffed",
+    "shy giggle, hand near her mouth", "head tilted, sweet puppy eyes"],
+  sexy: ["confident sultry expression, lips slightly parted", "teasing half-smile, one eyebrow raised",
+    "slow seductive gaze, glossy lips", "playful biting her lower lip lightly"],
+  vulgar: ["bold aroused expression, heavy-lidded eyes, lips parted",
+    "shy but wanting look, flushed cheeks, biting her lip",
+    "intense intimate gaze straight into the lens, breathing visible in her expression"],
+  sangat_private: ["intimate trusting expression, soft and vulnerable"],
+};
+function selfieRng(seed) {
+  let a = seed >>> 0;
+  return () => { a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+export function composeSelfiePrompt(args = {}, state = {}, seed = Date.now()) {
+  const privacy = normalizePhotoPrivacy(args.privacy);
+  const scene = String(args.prompt || "gentle smile, looking at camera").slice(0, 500);
+  const rnd = selfieRng(seed + scene.length * 7919);
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+  const lower = scene.toLowerCase();
+  let shotNames = ["closeup", "half", "half", "seated", "shoulder"];
+  if (privacy === "sexy") shotNames = ["half", "full", "mirror", "seated", "shoulder", "closeup"];
+  if (privacy === "vulgar" || privacy === "sangat_private")
+    shotNames = ["half", "seated", "reclining", "mirror", "closeup", "shoulder"];
+  if (/mirror|cermin/.test(lower)) shotNames = ["mirror"];
+  else if (/bed|kasur|sofa|lying|berbaring|duduk|sitting/.test(lower)) shotNames = ["seated", "reclining"];
+  else if (/full body|seluruh badan|outfit/.test(lower)) shotNames = ["full", "mirror"];
+  else if (/close|wajah|face/.test(lower)) shotNames = ["closeup", "half"];
+  let shot = pick(shotNames);
+  const combo = () => [pick(SELFIE_AXES.angle), pick(SELFIE_AXES.pose), pick(SELFIE_AXES.hand),
+    pick(SELFIE_AXES.gaze), pick(SELFIE_MOOD[privacy] || SELFIE_MOOD.biasa),
+    pick(SELFIE_AXES.light), pick(SELFIE_AXES.hair), pick(SELFIE_AXES.camera)];
+  let parts = combo();
+  const key = `${shot}|${parts[1]}|${parts[3]}`;
+  if (state?.selfie?.last_recipe === key) { shot = pick(shotNames); parts = combo(); }
+  const [angle, pose, hand, gaze, mood, light, hair, camera] = parts;
+  // Urutan kalimat diacak: tidak ada satu template yang berulang.
+  const blocks = [
+    `${SELFIE_SHOTS[shot].framing}, ${angle}`,
+    `${pose}, ${hand}`,
+    `${gaze}, ${mood}`,
+    `${light}, ${hair}`,
+  ];
+  for (let i = blocks.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1)); [blocks[i], blocks[j]] = [blocks[j], blocks[i]];
+  }
+  const prompt = `photorealistic photo of the same Indonesian woman, 28 years old, long black hair, natural skin texture, ${scene}. `
+    + blocks.join(". ") + `. ${camera}, ultra detailed, sharp focus`;
+  return { prompt, size: SELFIE_SHOTS[shot].size,
+    recipe: `${shot}|${pose}|${gaze}` };
+}
+
+async function sendTelegramImage(env, chatId, bytes, type, caption, filename) {
+  // sendDocument mengirim berkas asli tanpa kompresi Telegram;
+  // sendPhoto mengompres ulang dan membuat foto burik.
+  for (const [method, field] of [["sendDocument", "document"], ["sendPhoto", "photo"]]) {
+    const form = new FormData();
+    form.append("chat_id", String(chatId));
+    form.append(field, new Blob([bytes], { type: type || "image/jpeg" }), filename);
+    if (caption) form.append("caption", String(caption).slice(0, 900));
+    const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
+      { method: "POST", body: form });
+    const j = await r.json().catch(() => ({}));
+    if (j.ok) return method;
+    if (method === "sendPhoto")
+      throw new Error("telegram kirim foto gagal: " + (j.description || r.status));
+  }
+}
+
 async function gradioUpload(base, auth, faceBytes) {
   for (const path of ["/gradio_api/upload", "/upload"]) {
     const up = new FormData();
@@ -1324,7 +1434,7 @@ async function gradioUpload(base, auth, faceBytes) {
   throw new Error("upload wajah gagal 404");
 }
 
-async function pulidFlux(token, faceBytes, prompt) {
+async function pulidFlux(token, faceBytes, prompt, size = [1024, 1536]) {
   const base = "https://yanze-pulid-flux.hf.space";
   const auth = { Authorization: `Bearer ${token}` };
   const uploadedPath = await gradioUpload(base, auth, faceBytes);
@@ -1334,8 +1444,8 @@ async function pulidFlux(token, faceBytes, prompt) {
     body: JSON.stringify({ session_hash: session, fn_index: 4, data: [
       prompt,
       { path: uploadedPath, orig_name: "dira-face.jpg", mime_type: "image/jpeg", meta: { _type: "gradio.FileData" } },
-      0, 4, String(Math.floor(Math.random() * 100000)), 1, 896, 1152, 28, 1.0,
-      "bad quality, worst quality, text, signature, watermark, extra limbs, deformed hands", 1, 512,
+      0, 4, String(Math.floor(Math.random() * 100000)), 1, size[0], size[1], 28, 1.0,
+      "bad quality, worst quality, blurry, text, signature, watermark, extra limbs, deformed hands, extra fingers, plastic skin, cartoon, illustration, different face", 1, 512,
     ] }),
   });
   if (!joinR.ok) throw new Error("antre foto gagal " + joinR.status);
@@ -2023,7 +2133,8 @@ export class ConversationSession {
     if (state.selfie.count >= 2) throw new Error("kuota foto hari ini sudah habis, coba besok");
     const activity = currentActivity(state, Date.now());
     if (activity.sleeping) throw new Error("kamu sedang tidur, tidak bisa foto sekarang");
-    const prompt = "photorealistic smartphone photo of the same Indonesian woman, 28 years old, long black hair, natural skin texture, " + String(args.prompt || "gentle smile, looking at camera").slice(0, 600);
+    const composed = composeSelfiePrompt(args, state);
+    const prompt = composed.prompt;
     await this.ensureSchema();
     const faceRow = await this.env.DB.prepare("SELECT value FROM dira_assets WHERE key='face_b64'").first();
     if (!faceRow?.value) throw new Error("foto referensi wajah belum terpasang");
@@ -2031,15 +2142,11 @@ export class ConversationSession {
     let lastErr = "";
     for (const token of tokens) {
       try {
-        const img = await pulidFlux(token, faceBytes, prompt).catch(() => instantId(token, faceBytes, prompt));
-        const form = new FormData();
-        form.append("chat_id", String(state.chat_id));
-        form.append("photo", new Blob([img.bytes], { type: img.type }), "dira.webp");
-        if (args.caption) form.append("caption", String(args.caption).slice(0, 900));
-        const r = await fetch(`https://api.telegram.org/bot${this.env.TELEGRAM_BOT_TOKEN}/sendPhoto`, { method: "POST", body: form });
-        const j = await r.json().catch(() => ({}));
-        if (!j.ok) throw new Error("telegram sendPhoto gagal: " + (j.description || r.status));
-        state.selfie.count += 1; state.selfie.last_at = Date.now(); state.selfie.last_prompt = prompt;
+        const img = await pulidFlux(token, faceBytes, prompt, composed.size).catch(() => instantId(token, faceBytes, prompt));
+        await sendTelegramImage(this.env, state.chat_id, img.bytes, img.type,
+          stripSpeakerLabels(args.caption || ""), "dira.jpg");
+        state.selfie.count += 1; state.selfie.last_at = Date.now();
+        state.selfie.last_prompt = prompt; state.selfie.last_recipe = composed.recipe;
         try {
           const bytes = new Uint8Array(img.bytes);
           let r2Key = null;
@@ -2160,14 +2267,9 @@ export class ConversationSession {
           if (obj) bytes = new Uint8Array(await obj.arrayBuffer());
         }
         if (!bytes) bytes = Uint8Array.from(atob(row.image_b64), (c) => c.charCodeAt(0));
-        const form = new FormData();
-        form.append("chat_id", String(state.chat_id));
-        form.append("photo", new Blob([bytes], { type: row.mime || "image/jpeg" }), "dira-galeri.jpg");
         const cap = stripSpeakerLabels(args.caption || "").trim().slice(0, 900);
-        if (cap) form.append("caption", cap);
-        const r = await fetch(`https://api.telegram.org/bot${this.env.TELEGRAM_BOT_TOKEN}/sendPhoto`, { method: "POST", body: form });
-        const j = await r.json().catch(() => ({}));
-        if (!j.ok) throw new Error("telegram sendPhoto gagal: " + (j.description || r.status));
+        await sendTelegramImage(this.env, state.chat_id, bytes, row.mime || "image/jpeg",
+          cap, "dira-galeri.jpg");
         await this.env.DB.prepare(`UPDATE dira_gallery SET last_sent_at=?, sent_count=COALESCE(sent_count,0)+1 WHERE id=?`)
           .bind(Date.now(), row.id).run().catch(() => {});
         // Tindakan menempel ke ingatan: dia tahu foto apa yang baru
@@ -3339,6 +3441,26 @@ export default {
           } catch (e) { results.push({ case: c, ok: false, ms: Date.now() - t0, error: String(e.message || e).slice(0, 160) }); }
         }
         return json({ ok: true, results });
+      }
+      if (url.pathname === "/admin/gallery-hd" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        if (!body.b64 || !env.GALLERY) return json({ ok: false, error: "b64/R2 tidak ada" }, 400);
+        const bytes = Uint8Array.from(atob(body.b64), (c) => c.charCodeAt(0));
+        const mime = body.mime || "image/jpeg";
+        const key = `gallery/${body.id || "new"}-${Date.now()}.jpg`;
+        await env.GALLERY.put(key, bytes, { httpMetadata: { contentType: mime } });
+        if (body.id) {
+          await env.DB.prepare("UPDATE dira_gallery SET r2_key=?, mime=? WHERE id=?")
+            .bind(key, mime, Number(body.id)).run();
+          return json({ ok: true, id: Number(body.id), r2_key: key, bytes: bytes.length });
+        }
+        const res = await env.DB.prepare(
+          `INSERT INTO dira_gallery (title,caption,prompt,source,stage,privacy,description,image_b64,mime,created_at,r2_key)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+          .bind(String(body.title || "foto untuk Aron").slice(0, 120), "", "", "seed",
+            body.stage || "pacaran", normalizePhotoPrivacy(body.privacy),
+            String(body.description || "").slice(0, 600), "", mime, Date.now(), key).run();
+        return json({ ok: true, id: res.meta?.last_row_id, r2_key: key, bytes: bytes.length });
       }
       if (url.pathname === "/admin/health") {
         const r = await diraStub(env).fetch("https://dira/health");
