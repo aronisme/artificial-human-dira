@@ -605,3 +605,21 @@ test("fokus topik: mengikuti arah pembicaraan, jedah 3 jam melonggarkan", async 
   assert.equal(s.focus.topic, "rencana ke Medan");
   assert.equal(s.focus.prev_topic, "keluhan mata Aron perih sore hari");
 });
+
+test("label pembicara tidak bocor dan foto terkirim membatasi bubble", async () => {
+  const { splitBubbles, stripSpeakerLabels, limitAfterPhoto } =
+    await import("../src/worker.js");
+  assert.deepEqual(
+    splitBubbles("[DIRA]\neh, malah nanyain galeri aku segala\n\nnih fotonya"),
+    ["eh, malah nanyain galeri aku segala", "nih fotonya"]);
+  assert.equal(stripSpeakerLabels("[ARON] halo\n[DIRA] hai"), "halo\nhai");
+  const actions = [{ tool: "send_gallery_photo",
+    args: { id: 49, caption: "nih sayang, yang dress satin hitam itu" } }];
+  assert.deepEqual(
+    limitAfterPhoto(["nih, pas banget aku lagi buka-buka galeri hp juga",
+      "malu ah ditanyain gitu", "jangan diliatin ke siapa-siapa ya"], actions),
+    ["malu ah ditanyain gitu"]);
+  assert.deepEqual(
+    limitAfterPhoto(["yang dress satin hitam itu sayang"], actions), []);
+  assert.deepEqual(limitAfterPhoto(["satu", "dua"], []), ["satu", "dua"]);
+});
