@@ -1315,6 +1315,7 @@ export async function callLLM(env, health, layer, messages, opts = {}) {
 // Sutradara selfie kreatif: bukan template tetap. Momen/outfit/mood dari
 // Dira sendiri, kode meracik kombinasi angle-pose-tangan-tatapan-mimik-
 // cahaya-framing dari banyak sumbu, menghindari kombinasi terakhir.
+const SELFIE_DAILY_LIMIT = 15;
 const SELFIE_SHOTS = {
   closeup: { size: [1024, 1280], framing: "intimate close-up selfie at arm's length, face filling the upper frame, one shoulder cropped" },
   half: { size: [1024, 1536], framing: "waist-up selfie, body turned three-quarter to the camera" },
@@ -2230,7 +2231,7 @@ export class ConversationSession {
     const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Jakarta" });
     state.selfie = state.selfie || { day: null, count: 0, last_at: null, last_prompt: null };
     if (state.selfie.day !== today) { state.selfie.day = today; state.selfie.count = 0; }
-    if (state.selfie.count >= 10) throw new Error("kuota foto hari ini sudah habis, coba besok");
+    if (state.selfie.count >= SELFIE_DAILY_LIMIT) throw new Error("kuota foto hari ini sudah habis, coba besok");
     const activity = currentActivity(state, Date.now());
     if (activity.sleeping) throw new Error("kamu sedang tidur, tidak bisa foto sekarang");
     const composed = composeSelfiePrompt(args, state);
@@ -2274,7 +2275,7 @@ export class ConversationSession {
           title: String(args.title || args.caption || "foto untuk Aron").slice(0,120),
           description: String(args.description || "").slice(0,600), caption: args.caption || "", at: Date.now() };
         return { sent: true, caption: args.caption || null, gallery_id: galleryId,
-          gallery_saved: !!galleryId, sisa_hari_ini: 10 - state.selfie.count };
+          gallery_saved: !!galleryId, sisa_hari_ini: SELFIE_DAILY_LIMIT - state.selfie.count };
       } catch (e) { lastErr = String(e.message || e); }
     }
     throw new Error("foto gagal dibuat: " + lastErr.slice(0, 200));
