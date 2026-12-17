@@ -42,7 +42,20 @@ dijadwalkan.
 
 Command belakang layar Telegram (khusus pemilik): `/status`
 `/hubungan` `/emosi` `/ingatan` `/jadwal` `/diary` `/pool`
-`/lokasi` `/tentangku` `/fakta` `/bantuan`.
+`/lokasi` `/tentangku` `/fakta` `/galeri` `/bantuan`.
+
+### Upload foto ke galeri Dira
+
+Di chat pribadi dengan bot, kirim satu gambar dengan caption `/galeri`
+atau balas pesan gambar dengan `/galeri`. Dira membaca gambar dengan Gemini,
+membuat judul dan deskripsi, memilih kategori privasi, lalu mengirim ID
+galeri setelah gambar berhasil tersimpan. Foto itu bisa Dira pilih saat
+kamu meminta foto dari galerinya, sesuai aturan privasi galeri.
+
+Untuk menentukan kategori sendiri, pakai misalnya `/galeri cute`.
+Pilihannya `biasa`, `cute`, `sexy`, `vulgar`, dan `sangat_private`.
+Format yang didukung JPG, PNG, dan WebP hingga 12 MB. Kirim sebagai
+File di Telegram untuk mempertahankan kualitas asli.
 
 ## Struktur
 
