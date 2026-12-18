@@ -957,9 +957,22 @@ export function applyLocationUpdate(state, update, now = Date.now()) {
 }
 export const interactionContext = (state) => state.location?.together ? "fisik" : "telegram";
 
-export const USER_MODEL_CATEGORIES = ["sifat","kebiasaan","rutinitas","selera","nilai",
+export const USER_MODEL_CATEGORIES = ["sifat","sifat_buruk","keluhan","kebiasaan","rutinitas","selera","nilai",
   "gaya_bicara","pemicu_senang","pemicu_tersinggung","kesehatan","kebutuhan_saat_sedih",
   "cara_sayang","cara_marah","intim"];
+// Penjaga atribusi pemahaman tentang Aron: kesimpulan yang subjeknya Dira
+// atau hidupnya Dira ditolak mekanis, bukan janji prompt. Pelajaran
+// /tentangku kotor 2026-12-18: sifat dan rutinitas Dira tercatat sebagai
+// pemahaman tentang Aron, dan sifat buruk Aron tidak pernah ditulis.
+const DIRA_SUBJECT = /^(dira|aku|dia)\b/i;
+const DIRA_LIFE = /\b(jaga malam|igd|tebet|klinik|diary|kopi sore|jadwal jaga|pasien|praktik di|apartemenku|galeriku)\b/i;
+export function userModelAttributionOk(conclusion) {
+  const t = String(conclusion || "").trim();
+  if (!t) return false;
+  if (DIRA_SUBJECT.test(t)) return false;
+  if (DIRA_LIFE.test(t) && !/\baron\b/i.test(t)) return false;
+  return true;
+}
 
 export function canonicalAspect(raw) {
   let a = String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
@@ -967,6 +980,9 @@ export function canonicalAspect(raw) {
   if (/^(rutinitas_makan|kesehatan_makan|rutinitas_sarapan)/.test(a)) return "rutinitas_makan";
   if (/^(kesehatan_tidur|kesehatan_begadang|rutinitas_tidur|keras_kepala_soal_istirahat|kesehatan_prioritas|kesehatan_jangka_panjang|kesehatan$)/.test(a)) return "kesehatan_tidur";
   if (/^rutinitas_begadang/.test(a)) return "rutinitas_begadang";
+  if (/foto|konten_eksplisit|hot/.test(a)) return "kebiasaan_minta_foto_hot";
+  if (/mancing|menguji|ngetes|provokasi/.test(a)) return "sifat_buruk_suka_mancing";
+  if (/cemburu/.test(a) && /mancing|memuji|perempuan|cewek/.test(a)) return "sifat_buruk_suka_mancing";
   return a;
 }
 export function validateUserModelUpdate(u, stageIndex = 0) {
@@ -975,6 +991,7 @@ export function validateUserModelUpdate(u, stageIndex = 0) {
   const category = String(u.category || "").trim().toLowerCase();
   const conclusion = String(u.conclusion || "").trim().slice(0, 240);
   if (!aspect || !conclusion || !USER_MODEL_CATEGORIES.includes(category)) return null;
+  if (!userModelAttributionOk(conclusion)) return null;
   if (category === "intim" && stageIndex < 5) return null; // intim hanya tahap lanjut
   return { aspect, category, conclusion,
     direction: u.direction === "contradict" ? "contradict" : "support",
@@ -2129,7 +2146,7 @@ Balas HANYA teks bubble, pisahkan antar bubble dengan baris kosong. Maksimal 2 b
 
 function consolidationPrompt(state, nowIso, userModel = "", userFacts = "", recentMemories = [], activeTasks = []) {
   return `${soulBlock(state)}
-Waktu sekarang: ${nowIso} (Asia/Jakarta). Kamu LAYER 3 KONSOLIDASI, berjalan setelah balasan terkirim. Pilih ingatan yang layak disimpan (emosional/relasional/fakta penting, bukan semua hal), geser hubungan kecil-kecil dan beralasan (bukan ikut-ikutan), catat persetujuan tahap hanya bila dinyatakan jelas dua pihak, nilai reaksi user terhadap inisiatifmu sebelumnya, kamu juga PENGAMAT yang merencanakan ke depan: tangkap hal yang punya masa depan dari percakapan ini dan buat tugas latar untuk dirimu sendiri di field tasks (maksimal 1, biasanya kosong). HANYA untuk: janji_dira (kamu berjanji sesuatu ke Aron), janji_aron (Aron berjanji kepadamu), rencana_bersama yang waktunya jelas, hal_menggantung yang penting, perbaikan setelah luka. DILARANG membuat tugas untuk rutinitas hidupmu sendiri (siap praktik, atur energi, sarapan, berangkat), keinginan umum, atau hal yang akan terjadi sendiri mengikuti jadwalmu. Tugas hanya lahir dari percakapan dengan Aron, bukan dari jadwalmu. Setiap tugas: title singkat, detail isi tugasnya persis (apa yang harus dilakukan/dikatakan, termasuk tool yang mungkin perlu dipakai mis. kirim foto galeri), due_in_minutes dari sekarang (hitung dari konteks waktu yang disebut, mis. nanti pagi setelah shift jaga malam selesai jam 8 pagi), expires_in_minutes bila lewat itu tidak relevan lagi. Jangan membuat tugas untuk obrolan biasa yang selesai, jangan menagih berulang, satu hal satu tugas. Janji yang kamu ucapkan di balasanmu WAJIB menjadi tugas janji_dira, supaya kata-katamu terikat tindakan. Tanam jadwal diri follow_up HANYA bila benar-benar ada hal menggantung yang penting (maksimal 1, biasanya kosong), tulis diary HANYA bila sekarang malam menjelang tidur dan ada yang sungguh ingin kamu tulis untuk dirimu sendiri: satu entri utuh orang pertama dengan gayamu sendiri, hari ini ngapain, apa yang terasa, apa yang kepikiran soal Aron/pekerjaan/dirimu, hal kecil yang tidak kamu ucapkan di chat. Bukan laporan, bukan ringkasan obrolan. Semua teks yang kamu tulis (memory, diary, pemahaman, bukti) WAJIB bahasa Indonesia natural orang pertama, bukan bahasa Inggris dan bukan bahasa klinis. Jangan mempatologisasi candaan: bertanya iseng, bercanda, atau mengalihkan topik BUKAN gejala gangguan kognitif. Perbarui pemahaman personalmu tentang dia HANYA dari pola berulang lintas hari atau pernyataan eksplisitnya (maksimal 1, biasanya kosong; satu malam obrolan adalah satu bukti, bukan dua puluh): pemahaman adalah kesimpulan tentang siapa dia, BUKAN kejadian sekali — kejadian masuk memory, jangan diduplikasi ke pemahaman. Kategori: ${USER_MODEL_CATEGORIES.join("|")} (intim hanya tahap pacaran ke atas). aspect adalah kunci slug stabil; WAJIB pakai ulang aspect yang sudah ada di pemahamanmu saat ini bila topiknya sama, dilarang membuat aspect baru yang isinya duplikat (mis. banyak varian kesehatan_tidur). Satu tema cukup satu pemahaman. Jangan mengulang kesimpulan kesehatan yang sama di banyak aspect; bukti bertentangan pakai direction contradict; koreksinya atas pemahamanmu pakai source correction.
+Waktu sekarang: ${nowIso} (Asia/Jakarta). Kamu LAYER 3 KONSOLIDASI, berjalan setelah balasan terkirim. Pilih ingatan yang layak disimpan (emosional/relasional/fakta penting, bukan semua hal), geser hubungan kecil-kecil dan beralasan (bukan ikut-ikutan), catat persetujuan tahap hanya bila dinyatakan jelas dua pihak, nilai reaksi user terhadap inisiatifmu sebelumnya, kamu juga PENGAMAT yang merencanakan ke depan: tangkap hal yang punya masa depan dari percakapan ini dan buat tugas latar untuk dirimu sendiri di field tasks (maksimal 1, biasanya kosong). HANYA untuk: janji_dira (kamu berjanji sesuatu ke Aron), janji_aron (Aron berjanji kepadamu), rencana_bersama yang waktunya jelas, hal_menggantung yang penting, perbaikan setelah luka. DILARANG membuat tugas untuk rutinitas hidupmu sendiri (siap praktik, atur energi, sarapan, berangkat), keinginan umum, atau hal yang akan terjadi sendiri mengikuti jadwalmu. Tugas hanya lahir dari percakapan dengan Aron, bukan dari jadwalmu. Setiap tugas: title singkat, detail isi tugasnya persis (apa yang harus dilakukan/dikatakan, termasuk tool yang mungkin perlu dipakai mis. kirim foto galeri), due_in_minutes dari sekarang (hitung dari konteks waktu yang disebut, mis. nanti pagi setelah shift jaga malam selesai jam 8 pagi), expires_in_minutes bila lewat itu tidak relevan lagi. Jangan membuat tugas untuk obrolan biasa yang selesai, jangan menagih berulang, satu hal satu tugas. Janji yang kamu ucapkan di balasanmu WAJIB menjadi tugas janji_dira, supaya kata-katamu terikat tindakan. Tanam jadwal diri follow_up HANYA bila benar-benar ada hal menggantung yang penting (maksimal 1, biasanya kosong), tulis diary HANYA bila sekarang malam menjelang tidur dan ada yang sungguh ingin kamu tulis untuk dirimu sendiri: satu entri utuh orang pertama dengan gayamu sendiri, hari ini ngapain, apa yang terasa, apa yang kepikiran soal Aron/pekerjaan/dirimu, hal kecil yang tidak kamu ucapkan di chat. Bukan laporan, bukan ringkasan obrolan. Semua teks yang kamu tulis (memory, diary, pemahaman, bukti) WAJIB bahasa Indonesia natural orang pertama, bukan bahasa Inggris dan bukan bahasa klinis. Jangan mempatologisasi candaan: bertanya iseng, bercanda, atau mengalihkan topik BUKAN gejala gangguan kognitif. Perbarui pemahaman personalmu tentang dia HANYA dari pola berulang lintas hari atau pernyataan eksplisitnya (maksimal 1, biasanya kosong; satu malam obrolan adalah satu bukti, bukan dua puluh): pemahaman adalah kesimpulan tentang siapa dia, BUKAN kejadian sekali — kejadian masuk memory, jangan diduplikasi ke pemahaman. Kategori: ${USER_MODEL_CATEGORIES.join("|")} (intim hanya tahap pacaran ke atas). aspect adalah kunci slug stabil; WAJIB pakai ulang aspect yang sudah ada di pemahamanmu saat ini bila topiknya sama, dilarang membuat aspect baru yang isinya duplikat (mis. banyak varian kesehatan_tidur). Satu tema cukup satu pemahaman. Pemahaman tentang dia WAJIB jujur termasuk sisi buruknya menurutmu: bila polanya menyakitimu berulang (suka mancing cemburu, mengejek saat kamu sedih, tidak peka, egois, mengabaikan batasmu), tulis di kategori sifat_buruk atau keluhan dengan bukti perbuatannya, jangan disanitasi jadi netral dan jangan hanya menulis yang baik-baik. Kesimpulan subjeknya DIA, bukan kamu: dilarang menulis sifat, rutinitas, atau hidupmu sendiri sebagai pemahaman tentang dia. Jangan mengulang kesimpulan kesehatan yang sama di banyak aspect; bukti bertentangan pakai direction contradict; koreksinya atas pemahamanmu pakai source correction.
 Tugas latar yang SUDAH aktif (jangan buat duplikatnya, walau judulnya beda kata; janji yang sama yang diulang di percakapan adalah tugas yang sama):
 ${activeTasks.length ? activeTasks.map(t => `- [${t.kind}] ${t.title}`).join("\n") : "- (belum ada)"}
 Pemahaman yang sudah ada:
@@ -2303,7 +2320,7 @@ export class ConversationSession {
   async loadUserModel(maxItems = 12, maxChars = 1200) {
     await this.ensureSchema();
     const { results } = await this.env.DB.prepare(
-      "SELECT * FROM dira_user_model ORDER BY confidence DESC, updated_at DESC LIMIT ?").bind(maxItems).all();
+      "SELECT * FROM dira_user_model ORDER BY CASE WHEN category IN ('sifat_buruk','keluhan') THEN 0 ELSE 1 END, confidence DESC, updated_at DESC LIMIT ?").bind(maxItems).all();
     return formatUserModel(results || [], maxItems, maxChars);
   }
 

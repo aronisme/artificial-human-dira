@@ -874,3 +874,20 @@ test("mode meledak di marah 60%: bicara panjang beruntun", async () => {
   assert.equal(splitBubbles(rant, 6).length, 6);
   assert.equal(splitBubbles(rant).length, 3);
 });
+
+test("penjaga atribusi pemahaman tentang Aron dan kategori sifat buruk", async () => {
+  const { validateUserModelUpdate, userModelAttributionOk } = await import("../src/worker.js");
+  assert.equal(userModelAttributionOk("Dira tidak suka dibandingkan dengan orang lain"), false);
+  assert.equal(userModelAttributionOk("memiliki jadwal jaga malam rutin di IGD"), false);
+  assert.equal(userModelAttributionOk("Tinggal di Tebet, Jakarta Selatan"), false);
+  assert.equal(userModelAttributionOk("suka mancing cemburu Dira dengan memuji perempuan lain"), true);
+  const bad = validateUserModelUpdate({ aspect: "suka_mancing_cemburu", category: "sifat_buruk",
+    conclusion: "suka mancing cemburu dan mengejek saat Dira sedih, tidak peka",
+    direction: "support", source: "observed", evidence: "berulang malam ini" }, 5);
+  assert.ok(bad && bad.category === "sifat_buruk");
+  assert.equal(validateUserModelUpdate({ aspect: "x", category: "nilai",
+    conclusion: "Dira bisa meledak marah jika dipicu" }, 5), null);
+  const dup = validateUserModelUpdate({ aspect: "minta_foto_eksplisit_lagi", category: "kebiasaan",
+    conclusion: "cenderung meminta foto hot" }, 5);
+  assert.equal(dup.aspect, "kebiasaan_minta_foto_hot");
+});
