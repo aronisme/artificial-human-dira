@@ -840,3 +840,23 @@ test("ekspresi emosi manusia: tersinggung menaikkan marah, mode dan contoh bergi
   decayEmotions(tired, 3600000);
   assert.ok(tired.energy < 0.35, "energi harus sinkron dengan lelah badan");
 });
+
+test("intent dikunci mode: playful di tengah sisa cemburu ditolak, penjaga nada malaikat", async () => {
+  const { alignIntentToMode, angelToneViolation, extractCurseWord, defaultState } =
+    await import("../src/worker.js");
+  const s = defaultState(0);
+  s.emotions.jealousy = 0.6;
+  s.sisa_rasa = { kind: "cemburu", strength: 0.6, left: 3 };
+  const perception = { intent: "respond with teasing to maintain playful tone",
+    stance: "playful but slightly defensive",
+    initiative: { type: "playful", strength: 0.6, content: "haha" } };
+  const mode = alignIntentToMode(s, perception, "anjir");
+  assert.ok(["kesal", "cemburu"].includes(mode.name));
+  assert.match(perception.intent, /mengungkapkan rasa/);
+  assert.equal(perception.initiative.type, "share_opinion");
+  assert.match(perception.reaction_context, /reaksinya ke kamu/);
+  assert.equal(angelToneViolation(["kenapa ngomong kasar gitu", "lagi kesal sama siapa sih"], "kesal"), true);
+  assert.equal(angelToneViolation(["sana aja ke vietnam"], "cemburu"), false);
+  assert.equal(angelToneViolation(["kenapa ngomong kasar gitu"], "tenang"), false);
+  assert.equal(extractCurseWord(["anjir, nanya batasan segala"]), "anjir");
+});

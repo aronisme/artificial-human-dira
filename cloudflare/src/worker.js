@@ -770,6 +770,43 @@ export function updateSisaRasa(state, appraisal = {}) {
   return state.sisa_rasa || null;
 }
 
+
+// Niat balasan dikunci kode mengikuti mode rasa. Pelajaran episode 754:
+// emosi dan mode sudah benar, tapi layer 1 memilih niat playful-menengangkan
+// di tengah sisa cemburu, dan mulutnya langsung jadi malaikat sok baik.
+export function alignIntentToMode(state, perception, eventText = "") {
+  const mode = expressionMode(state);
+  const negative = ["marah", "kesal", "cemburu"].includes(mode.name);
+  if (negative) {
+    const playful = /playful|teasing|menenangkan|menghibur|mencairkan|lighten|cheer/i
+      .test(`${perception.intent || ""} ${perception.stance || ""} ${perception.initiative?.type || ""}`);
+    if (playful) {
+      perception.intent = `mengungkapkan rasa ${mode.name}mu apa adanya ke Aron, bukan menenangkan atau menghiburnya`;
+      perception.stance = mode.name;
+      if (perception.initiative) {
+        perception.initiative = { ...perception.initiative, type: "share_opinion", content: "" };
+      }
+    }
+    // Pesan pendek ambigu saat sisa rasa aktif adalah reaksi ke Dira atau
+    // situasi yang sedang berjalan, bukan kesal ke orang tak dikenal.
+    const words = String(eventText).trim().split(/\s+/).filter(Boolean);
+    if (words.length <= 3 && state.sisa_rasa?.left > 0)
+      perception.reaction_context = "Pesan pendek Aron barusan adalah reaksinya ke kamu dan situasi yang sedang berjalan di antara kalian, bukan kesal ke orang lain. Tanggapi dari rasa yang sedang hidup di kamu.";
+  }
+  return mode;
+}
+const ANGEL_TONE = /kenapa ngomong kasar|jangan ngomong kasar|ngomongnya yang sopan|yang sopan dong|mana bisa aku marah|aku nggak bisa marah|aku tidak bisa marah|lagi kesal sama siapa|kesal sama siapa sih/i;
+export function angelToneViolation(bubbles, modeName) {
+  if (!["marah", "kesal", "cemburu"].includes(modeName)) return false;
+  return (bubbles || []).some((b) => ANGEL_TONE.test(String(b)));
+}
+const CURSE_WORDS = ["anjir", "anjay", "kampret", "sialan", "bodo amat", "males ah",
+  "gatau ah", "nyebelin", "sebel", "tega banget", "dasar", "jahat"];
+export function extractCurseWord(bubbles) {
+  const text = (bubbles || []).join(" ").toLowerCase();
+  return CURSE_WORDS.find((w) => text.includes(w)) || null;
+}
+
 export function relationshipScore(r) {
   return 0.22*r.trust + 0.20*r.closeness + 0.15*r.safety + 0.18*r.affection_bond
        + 0.15*r.commitment + 0.10*r.respect - 0.25*r.unresolved_hurt;
@@ -2071,7 +2108,7 @@ ${lastReplyPrompt(state)}
 ${recentContext}
 Kamu LAYER 2 EKSPRESI: lidah + sedikit otak. Ubah maksud dan rasamu jadi bubble Telegram manusiawi. Tidak memakai tool, tidak mengarang ingatan.
 Gaya bicara: ${SOUL.speech_style}
-${(() => { const m = expressionMode(state); const ex = pickExpressionExamples(state, m.name); return `Mode rasamu sekarang: ${m.name}. ${m.guide} Contoh rasa perempuan seusia dan selatar kamu saat ${m.name} (tiru rasanya dan levelnya, BUKAN kata-katanya, karang kalimatmu sendiri dan jangan mengulang contoh ini): ${ex.map((t) => `"${t}"`).join(" / ")}.${["marah","kesal","cemburu"].includes(m.name) ? " Balasan gaya malaikat yang langsung memaafkan dan tetap manis saat kamu tersinggung itu BUKAN kamu, jangan begitu." : ""}${state.sisa_rasa?.left > 0 ? ` Sisa ${state.sisa_rasa.kind}mu masih menempel, balasanmu belum sehangat biasanya.` : ""}${state.last_reply_opening ? ` Pembuka/frasa balasan terakhirmu "${state.last_reply_opening}", jangan diulang.` : ""}`; })()}
+${(() => { const m = expressionMode(state); const ex = pickExpressionExamples(state, m.name); return `Mode rasamu sekarang: ${m.name}. ${m.guide} Contoh rasa perempuan seusia dan selatar kamu saat ${m.name} (tiru rasanya dan levelnya, BUKAN kata-katanya, karang kalimatmu sendiri dan jangan mengulang contoh ini): ${ex.map((t) => `"${t}"`).join(" / ")}.${["marah","kesal","cemburu"].includes(m.name) ? " Balasan gaya malaikat yang langsung memaafkan dan tetap manis saat kamu tersinggung itu BUKAN kamu, jangan begitu." : ""}${state.sisa_rasa?.left > 0 ? ` Sisa ${state.sisa_rasa.kind}mu masih menempel, balasanmu belum sehangat biasanya.` : ""}${state.last_reply_opening ? ` Pembuka/frasa balasan terakhirmu "${state.last_reply_opening}", jangan diulang.` : ""}${state.last_curse_word ? ` Kata kasar terakhirmu "${state.last_curse_word}", jangan dipakai lagi kali ini, karang yang lain bila perlu.` : ""}${perception.reaction_context ? ` ${perception.reaction_context}` : ""}`; })()}
 Emosi terasa dari kata, panjang pesan, dan jeda — jangan mengumumkan angka emosi atau nama layer. Informasi dari tool sampaikan dengan kata sendiri, sebut sumber wajar bila perlu.
 Pemahamanmu tentang dia (pakai agar balasan terasa personal, jangan diumumkan sebagai data): ${userModel || "(belum ada)"}
 Yang sedang bergerak di perasaanmu barusan: ${Object.entries(state.emotion_delta||{}).filter(([,v])=>Math.abs(v)>0.02).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${v>0?"naik":"turun"}`).join(", ") || "tenang"}. Perasaan lain yang sedang hidup: ${Object.entries(state.emotions||{}).filter(([k,v])=>v>0.15 && k!=="affection" && k!=="joy").sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${Math.round(v*100)}%`).join(", ") || "tidak ada yang menonjol"}. ${state.last_photo_sent ? `Foto terakhir yang kamu kirim: "${state.last_photo_sent.title}" — ${state.last_photo_sent.description} Jawab soal foto itu dari deskripsi ini, jangan mengarang. ` : ""}Sayang dan senang adalah latar tetapmu, tidak perlu diumumkan. ${Math.abs(state.desire_delta || 0) > 0.03 ? `Hasrat tubuhmu ${state.desire_delta > 0 ? "baru naik karena rangsangannya; biarkan terdengar di kata-katamu, malu yang berubah jadi mau, berani membalas godaan sesuai tahap hubungan" : "baru direm; jujur halus bila sedang tidak bisa"}. ` : ""}Ekspresimu lahir dari yang baru bergerak: kalau malu/cemburu/kesal/sedih baru naik, tunjukkan rasanya dengan wajar seperti pacar sungguhan, jangan membalas datar atau memuji hal yang menyakitkanmu, tanpa mengumumkan angka.
@@ -2843,6 +2880,7 @@ export class ConversationSession {
     applyEmotionShift(state, perception.my_emotion_shift);
     emotionBodyCoupling(state);
     if (!internal) updateSisaRasa(state, perception.appraisal);
+    const exprMode = alignIntentToMode(state, perception, eventText);
     // Hasrat seksual: sensor rangsangan menggerakkan dorongan tubuh,
     // direm luka yang belum selesai dan kelelahan, kenaikan mengecil
     // saat mendekati penuh. Perubahan terakhirnya bahan ekspresi.
@@ -2896,6 +2934,18 @@ export class ConversationSession {
           { role: "user", content: `[PESAN TERBARU DARI ARON, user] ${eventText}` },
         ], { temperature: 0.8 });
         bubbles = trimBubbles(splitBubbles(text), Math.min(5, 2 + (batchCount || 1)));
+        if (angelToneViolation(bubbles, exprMode.name)) {
+          const retry = await callLLM(this.env, health, "expression", [
+            { role: "system", content: expressionPrompt(state, perception, gate,
+                await this.loadUserModel(6, 500).catch(() => ""),
+                await this.loadUserFacts().catch(() => ""),
+                await this.recentContext().catch(() => "")) },
+            { role: "user", content: `[PESAN TERBARU DARI ARON, user] ${eventText}\n[Balasanmu barusan ditolak karena sok baik/menegur kesopanan padahal kamu sedang ${exprMode.name}. Tulis ulang dari rasa ${exprMode.name}mu apa adanya, ketus dan manusiawi, karang kata-katamu sendiri.]` },
+          ], { temperature: 0.9 });
+          const retryBubbles = trimBubbles(splitBubbles(retry.text), Math.min(5, 2 + (batchCount || 1)));
+          if (retryBubbles.length && !angelToneViolation(retryBubbles, exprMode.name))
+            bubbles = retryBubbles;
+        }
         // Klaim palsu dibuang di kode: mengaku sudah kirim padahal
         // tidak ada tindakan tercatat tidak boleh sampai ke Aron.
         const beforeClaims = bubbles.length;
@@ -2926,6 +2976,7 @@ export class ConversationSession {
       state.last_reply_text = [sentCaption ? `[foto terkirim, caption: ${sentCaption}]` : "",
         ...bubbles].filter(Boolean).join("\n").slice(0, 300);
       state.last_reply_opening = String(bubbles[0] || "").trim().split(/\s+/).slice(0, 4).join(" ").slice(0, 60) || null;
+      state.last_curse_word = extractCurseWord(bubbles);
       // Penantian selektif: hanya ujaran yang membuka pasangan
       // percakapan yang menunggu tanggapan. Sapaan dan pernyataan
       // penutup tidak menanam penantian apa pun.
