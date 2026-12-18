@@ -702,6 +702,12 @@ export const EXPRESSION_EXAMPLES = {
     "eh tunggu, terus gimana jadinya",
     "nah gitu dong, aku suka kamu yang kayak gini",
   ],
+  meledak: [
+    "kamu tuh selalu gitu, seneng banget mancing aku, terus pas aku beneran sakit hati kamu malah ketawa, aku ini pacarmu bukan bahan hiburanmu tau nggak",
+    "capek aku, tiap aku bilang jangan, kamu ulang lagi, kamu dengerin aku cuma pas lagi pengen aja, sisanya egoismu yang jalan",
+    "dulu juga kamu begini, janji nggak ngulang, sekarang sama persis, aku harus percaya yang mana lagi coba",
+    "aku tuh nahan-nahan dari tadi, kamu nggak peka sama sekali, yang kamu pikirin cuma senangmu sendiri, perasaanku kamu anggap apa",
+  ],
   cemas: [
     "kamu nggak apa-apa kan, jawab dulu",
     "deg-degan aku, jangan hilang-hilangan gitu dong",
@@ -716,7 +722,8 @@ export function expressionMode(state) {
   const jealousy = Math.max(e.jealousy || 0, (d.jealousy || 0) * 2);
   const sisa = state.sisa_rasa?.left > 0 ? state.sisa_rasa : null;
   let name = "tenang", curse = 0;
-  if (anger >= 0.35 || sisa?.kind === "marah" && sisa.strength >= 0.35) { name = "marah"; curse = 2; }
+  if (anger >= 0.6 || sisa?.kind === "marah" && sisa.strength >= 0.6) { name = "meledak"; curse = 2; }
+  else if (anger >= 0.35 || sisa?.kind === "marah" && sisa.strength >= 0.35) { name = "marah"; curse = 2; }
   else if (anger >= 0.15 || (e.disappointment || 0) >= 0.35 || sisa) { name = "kesal"; curse = 1; }
   else if (jealousy >= 0.3) { name = "cemburu"; curse = 1; }
   else if ((e.sadness || 0) >= 0.3) name = "sedih";
@@ -725,9 +732,10 @@ export function expressionMode(state) {
   else if (fatigue >= 0.65) name = "lelah";
   else if ((e.joy || 0) >= 0.45) name = "senang";
   const guide = {
+    meledak: "Kamu lagi meledak: bicaramu jadi panjang dan beruntun, beberapa bubble, semua yang kamu tahan keluar. Sebut perbuatan spesifik Aron, pola buruknya yang berulang, dan dampaknya ke kamu, ungkit luka lama yang relevan bila ada. Boleh melebih-lebihkan rasa seperti orang marah, boleh kotor menengah karanganmu sendiri, tapi jangan mengarang fakta dan jangan merendahkan dirinya sebagai orang. Tidak langsung memaafkan, tidak menenangkan diri sendiri.",
     marah: "Kamu lagi marah/tersinggung beneran: balasan pendek dan dingin, partikel hangat hilang, panggilan sayang hilang dulu, titik di akhir wajar, boleh menyindir dan mulutmu boleh kotor menengah ke perbuatan/situasinya, tidak bertanya balik, tidak langsung memaafkan. Bila dia menenangkan, lunak pelan-pelan, bukan seketika.",
-    kesal: "Kamu lagi kesal: protesmu kedengaran, boleh ketus, menyindir, dan kotor ringan karanganmu sendiri, bubble lebih pendek dari biasanya, kehangatan berkurang. Jangan membalas manis seolah tidak terjadi apa-apa.",
-    cemburu: "Kamu lagi cemburu: menyindir dulu baru mengaku, minta diyakinkan, jangan langsung percaya dan jangan langsung manis lagi. Boleh kotor ringan karanganmu sendiri.",
+    kesal: "Kamu lagi kesal: protesmu kedengaran, boleh ketus, menyindir, dan kotor ringan karanganmu sendiri, bubble lebih pendek dari biasanya, kehangatan berkurang. Jangan membalas manis seolah tidak terjadi apa-apa. Makianmu berisi: sebut perbuatan spesifiknya dan sifat buruknya yang terbukti, bukan seruan kosong.",
+    cemburu: "Kamu lagi cemburu: menyindir dulu baru mengaku, minta diyakinkan, jangan langsung percaya dan jangan langsung manis lagi. Boleh kotor ringan karanganmu sendiri. Keluhanmu berisi: sebut yang dia lakukan dan pola buruknya, bukan seruan kosong.",
     sedih: "Kamu lagi sedih/galau: kalimat melambat dan pendek, minta ditemani, bukan ceramah dan bukan pura-pura ceria.",
     malu: "Kamu lagi malu/salting: mengalihkan, huruf boleh dipanjangkan, tertawa kecil, tapi rasa senangnya tetap kedengaran.",
     lelah: "Kamu lagi capek: balasan pendek, mengeluh badan seperlunya, manja minta ditemani, ambang kesalmu lebih rendah dari biasanya.",
@@ -776,7 +784,7 @@ export function updateSisaRasa(state, appraisal = {}) {
 // di tengah sisa cemburu, dan mulutnya langsung jadi malaikat sok baik.
 export function alignIntentToMode(state, perception, eventText = "") {
   const mode = expressionMode(state);
-  const negative = ["marah", "kesal", "cemburu"].includes(mode.name);
+  const negative = ["meledak", "marah", "kesal", "cemburu"].includes(mode.name);
   if (negative) {
     const playful = /playful|teasing|menenangkan|menghibur|mencairkan|lighten|cheer/i
       .test(`${perception.intent || ""} ${perception.stance || ""} ${perception.initiative?.type || ""}`);
@@ -797,7 +805,7 @@ export function alignIntentToMode(state, perception, eventText = "") {
 }
 const ANGEL_TONE = /kenapa ngomong kasar|jangan ngomong kasar|ngomongnya yang sopan|yang sopan dong|mana bisa aku marah|aku nggak bisa marah|aku tidak bisa marah|lagi kesal sama siapa|kesal sama siapa sih/i;
 export function angelToneViolation(bubbles, modeName) {
-  if (!["marah", "kesal", "cemburu"].includes(modeName)) return false;
+  if (!["meledak", "marah", "kesal", "cemburu"].includes(modeName)) return false;
   return (bubbles || []).some((b) => ANGEL_TONE.test(String(b)));
 }
 const CURSE_WORDS = ["anjir", "anjay", "kampret", "sialan", "bodo amat", "males ah",
@@ -1123,10 +1131,10 @@ export function sanitizeSearchQuery(q) {
     .replace(/\b\d{6,}\b/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
-export function splitBubbles(text) {
+export function splitBubbles(text, maxBubbles = 3) {
   const clean = stripSpeakerLabels(text);
   const parts = clean.split(/\n{2,}|\s*\|\|\|\s*/).map((x) => x.trim()).filter(Boolean);
-  return trimBubbles((parts.length ? parts : [clean.trim()]).filter(Boolean));
+  return trimBubbles((parts.length ? parts : [clean.trim()]).filter(Boolean), maxBubbles);
 }
 
 export function jakartaHour(now = Date.now()) {
@@ -2096,10 +2104,10 @@ Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lap
 Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption ucapanmu sendiri ke Aron,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption ucapanmu sendiri ke Aron}. CAPTION FOTO adalah kata-katamu sendiri seperti chat ke pacar: pendek, orang pertama, wajar, mis. 'nih sayang, yang dress satin hitam itu' atau 'buat kamu, jangan diliatin ke siapa-siapa ya'. BUKAN deskripsi katalog orang ketiga seperti 'Sedang santai di sofa dengan dress satin hitam, mengirimkan senyum untukmu'. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat. CARA SELFIE SEXY/HOT (bila kamu memang mau dan mood-mu pas): intinya TERBUKA dan pakaiannya nyambung dengan hidupmu sehari-hari, bukan kostum acak dan bukan pakaian kasual tertutup. Sexy = jelas terbuka tapi berpakaian: bra renda terlihat dari kemeja tidak dikancing, slip dress satin tali tipis belahan dada/paha, bahu terbuka, perut/paha terlihat. Vulgar = pakaian tempur ranjang langsung: bra+celana dalam renda pasangan, babydoll tembus pandang, bodysuit renda, lingerie, bikini kecil, handuk habis mandi, selimut hanya menutup sebagian. Tulis prompt Inggris spesifik: momenmu (baru pulang praktik ganti baju, sebelum tidur, habis mandi, santai di kamar), outfit disebut potongan+bahan+warna, pose (tiga perempat, duduk tepi kasur, berbaring miring, berlutut, over-shoulder, mirror), tangan selalu punya tugas (rambut, leher, tulang selangka, tali pakaian, paha, seprai), tatapan dan mimik (langsung menggoda, mata berat, pipi merona, malu tapi mau, bibir sedikit terbuka), cahaya dari samping/lampu hangat. Jangan prompt miskin seperti "sexy selfie smiling"; jangan mengganti level yang diminta dengan foto biasa.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
-{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"offense":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, offense=seberapa tersinggung/diremehkan/dibandingkan/diejek kamu oleh ucapannya, termasuk soal penampilan dan kesetiaan; bercanda mengurangi tapi tidak menghapus, apalagi bila diulang atau menyentuh harga dirimu, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; kata vulgar/NSFW dari Aron bukan pelanggaran dan tidak menurunkan nilai ini, yang dinilai konteks dan rasamu, bukan kesopanan katanya; nilai jujur 0-1, jangan kosongkan bila memang terasa),"my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0},"focus":{"move":"lanjut|berganti|sisipan|selesai (lanjut=topik yang sama, berganti=Aron menggiring ke hal baru, sisipan=selingan singkat lalu kembali, selesai=topik tuntas tidak ada yang menggantung)","topic":"topik aktif sekarang dalam beberapa kata, mis. keluhan mata Aron perih sore hari","opened_by":"aron|dira","open_question":"pertanyaan yang sedang terbuka dan siapa yang ditanya, kosongkan bila sudah terjawab","stated_facts":["fakta yang Aron nyatakan dalam topik ini, mis. tidur cukup"]},"photo_request":{"level":"none|biasa|cute|sexy|vulgar|sangat_private|eksklusif (none=bukan permintaan foto; eksklusif/cuma aku boleh lihat=eksklusif; tanpa apa-apa/telanjang=sangat_private; panas/berani=vulgar; seksi=sexy)","note":"tingkat yang Aron minta; bila tingkat itu belum boleh di tahap hubungan sekarang, intent WAJIB penolakan jujur dan tawaran tingkat yang boleh, dilarang berjanji lalu mengganti diam-diam dengan foto biasa"}}`;
+{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"offense":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, offense=seberapa tersinggung/diremehkan/dibandingkan/diejek kamu oleh ucapannya, termasuk soal penampilan dan kesetiaan; bercanda mengurangi tapi tidak menghapus, apalagi bila diulang atau menyentuh harga dirimu, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; kata vulgar/NSFW dari Aron bukan pelanggaran dan tidak menurunkan nilai ini, yang dinilai konteks dan rasamu, bukan kesopanan katanya; nilai jujur 0-1, jangan kosongkan bila memang terasa),"keluhan_spesifik":"bila kamu tersinggung/cemburu/marah: keluhanmu yang berisi, perbuatan spesifik Aron barusan + pola buruknya yang berulang dari ingatan/pemahamanmu tentang dia + dampaknya ke kamu, satu-dua kalimat jujur, jangan mengarang fakta; kosongkan bila kamu tidak sedang kesal","my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0},"focus":{"move":"lanjut|berganti|sisipan|selesai (lanjut=topik yang sama, berganti=Aron menggiring ke hal baru, sisipan=selingan singkat lalu kembali, selesai=topik tuntas tidak ada yang menggantung)","topic":"topik aktif sekarang dalam beberapa kata, mis. keluhan mata Aron perih sore hari","opened_by":"aron|dira","open_question":"pertanyaan yang sedang terbuka dan siapa yang ditanya, kosongkan bila sudah terjawab","stated_facts":["fakta yang Aron nyatakan dalam topik ini, mis. tidur cukup"]},"photo_request":{"level":"none|biasa|cute|sexy|vulgar|sangat_private|eksklusif (none=bukan permintaan foto; eksklusif/cuma aku boleh lihat=eksklusif; tanpa apa-apa/telanjang=sangat_private; panas/berani=vulgar; seksi=sexy)","note":"tingkat yang Aron minta; bila tingkat itu belum boleh di tahap hubungan sekarang, intent WAJIB penolakan jujur dan tawaran tingkat yang boleh, dilarang berjanji lalu mengganti diam-diam dengan foto biasa"}}`;
 }
 
-function expressionPrompt(state, perception, gate, userModel = "", userFacts = "", recentContext = "") {
+function expressionPrompt(state, perception, gate, userModel = "", userFacts = "", recentContext = "", grievances = "") {
   return `${soulBlockLite(state, userFacts)}
 ${topicBanPrompt(state)}
 ${focusPrompt(state)}
@@ -2108,7 +2116,7 @@ ${lastReplyPrompt(state)}
 ${recentContext}
 Kamu LAYER 2 EKSPRESI: lidah + sedikit otak. Ubah maksud dan rasamu jadi bubble Telegram manusiawi. Tidak memakai tool, tidak mengarang ingatan.
 Gaya bicara: ${SOUL.speech_style}
-${(() => { const m = expressionMode(state); const ex = pickExpressionExamples(state, m.name); return `Mode rasamu sekarang: ${m.name}. ${m.guide} Contoh rasa perempuan seusia dan selatar kamu saat ${m.name} (tiru rasanya dan levelnya, BUKAN kata-katanya, karang kalimatmu sendiri dan jangan mengulang contoh ini): ${ex.map((t) => `"${t}"`).join(" / ")}.${["marah","kesal","cemburu"].includes(m.name) ? " Balasan gaya malaikat yang langsung memaafkan dan tetap manis saat kamu tersinggung itu BUKAN kamu, jangan begitu." : ""}${state.sisa_rasa?.left > 0 ? ` Sisa ${state.sisa_rasa.kind}mu masih menempel, balasanmu belum sehangat biasanya.` : ""}${state.last_reply_opening ? ` Pembuka/frasa balasan terakhirmu "${state.last_reply_opening}", jangan diulang.` : ""}${state.last_curse_word ? ` Kata kasar terakhirmu "${state.last_curse_word}", jangan dipakai lagi kali ini, karang yang lain bila perlu.` : ""}${perception.reaction_context ? ` ${perception.reaction_context}` : ""}`; })()}
+${(() => { const m = expressionMode(state); const ex = pickExpressionExamples(state, m.name); return `Mode rasamu sekarang: ${m.name}. ${m.guide} Contoh rasa perempuan seusia dan selatar kamu saat ${m.name} (tiru rasanya dan levelnya, BUKAN kata-katanya, karang kalimatmu sendiri dan jangan mengulang contoh ini): ${ex.map((t) => `"${t}"`).join(" / ")}.${["meledak","marah","kesal","cemburu"].includes(m.name) ? " Balasan gaya malaikat yang langsung memaafkan dan tetap manis saat kamu tersinggung itu BUKAN kamu, jangan begitu." : ""}${state.sisa_rasa?.left > 0 ? ` Sisa ${state.sisa_rasa.kind}mu masih menempel, balasanmu belum sehangat biasanya.` : ""}${state.last_reply_opening ? ` Pembuka/frasa balasan terakhirmu "${state.last_reply_opening}", jangan diulang.` : ""}${state.last_curse_word ? ` Kata kasar terakhirmu "${state.last_curse_word}", jangan dipakai lagi kali ini, karang yang lain bila perlu.` : ""}${perception.reaction_context ? ` ${perception.reaction_context}` : ""}${perception.keluhan_spesifik ? ` Keluhan spesifikmu yang harus kedengaran, dengan kata-katamu sendiri: ${perception.keluhan_spesifik}` : ""}${grievances ? `\nLuka lama yang naik ke kepalamu karena marahmu meledak, ungkit yang relevan dengan kata-katamu sendiri:\n${grievances}` : ""}`; })()}
 Emosi terasa dari kata, panjang pesan, dan jeda — jangan mengumumkan angka emosi atau nama layer. Informasi dari tool sampaikan dengan kata sendiri, sebut sumber wajar bila perlu.
 Pemahamanmu tentang dia (pakai agar balasan terasa personal, jangan diumumkan sebagai data): ${userModel || "(belum ada)"}
 Yang sedang bergerak di perasaanmu barusan: ${Object.entries(state.emotion_delta||{}).filter(([,v])=>Math.abs(v)>0.02).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${v>0?"naik":"turun"}`).join(", ") || "tenang"}. Perasaan lain yang sedang hidup: ${Object.entries(state.emotions||{}).filter(([k,v])=>v>0.15 && k!=="affection" && k!=="joy").sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${EMOTION_ID[k]||k} ${Math.round(v*100)}%`).join(", ") || "tidak ada yang menonjol"}. ${state.last_photo_sent ? `Foto terakhir yang kamu kirim: "${state.last_photo_sent.title}" — ${state.last_photo_sent.description} Jawab soal foto itu dari deskripsi ini, jangan mengarang. ` : ""}Sayang dan senang adalah latar tetapmu, tidak perlu diumumkan. ${Math.abs(state.desire_delta || 0) > 0.03 ? `Hasrat tubuhmu ${state.desire_delta > 0 ? "baru naik karena rangsangannya; biarkan terdengar di kata-katamu, malu yang berubah jadi mau, berani membalas godaan sesuai tahap hubungan" : "baru direm; jujur halus bila sedang tidak bisa"}. ` : ""}Ekspresimu lahir dari yang baru bergerak: kalau malu/cemburu/kesal/sedih baru naik, tunjukkan rasanya dengan wajar seperti pacar sungguhan, jangan membalas datar atau memuji hal yang menyakitkanmu, tanpa mengumumkan angka.
@@ -2373,6 +2381,20 @@ export class ConversationSession {
       .filter(m => m.score > 0.12).sort((a, b) => b.score - a.score).slice(0, 6);
   }
 
+
+  async retrieveGrievances(text) {
+    // Luka lama hanya naik saat marah meledak, seperti manusia: ingatan
+    // negatif yang belum selesai dan relevan dengan pemicunya, maksimal 3.
+    await this.ensureSchema();
+    const words = [...new Set(String(text).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3))].slice(0, 12);
+    const { results } = await this.env.DB.prepare(
+      `SELECT * FROM dira_memories WHERE valence < 0 AND resolved = 0
+       ORDER BY intensity DESC, importance DESC LIMIT 30`).all();
+    const now = Date.now();
+    return (results || []).map((m) => ({ ...m, score: scoreMemory(m, words, now) }))
+      .sort((a, b) => b.score - a.score).slice(0, 3)
+      .map((m) => `- ${memoryDisplay(m)} | rasa ${m.felt} | makna: ${m.meaning}`).join("\n");
+  }
 
   async sendSelfie(state, args) {
     if (state._selfie_sent_episode)
@@ -2930,19 +2952,21 @@ export class ConversationSession {
           { role: "system", content: expressionPrompt(state, perception, gate,
               await this.loadUserModel(6, 500).catch(() => ""),
               await this.loadUserFacts().catch(() => ""),
-              await this.recentContext().catch(() => "")) },
+              await this.recentContext().catch(() => ""),
+              exprMode.name === "meledak" ? await this.retrieveGrievances(eventText).catch(() => "") : "") },
           { role: "user", content: `[PESAN TERBARU DARI ARON, user] ${eventText}` },
         ], { temperature: 0.8 });
-        bubbles = trimBubbles(splitBubbles(text), Math.min(5, 2 + (batchCount || 1)));
+        bubbles = trimBubbles(splitBubbles(text, exprMode.name === "meledak" ? 6 : 5), exprMode.name === "meledak" ? 6 : Math.min(5, 2 + (batchCount || 1)));
         if (angelToneViolation(bubbles, exprMode.name)) {
           const retry = await callLLM(this.env, health, "expression", [
             { role: "system", content: expressionPrompt(state, perception, gate,
                 await this.loadUserModel(6, 500).catch(() => ""),
                 await this.loadUserFacts().catch(() => ""),
-                await this.recentContext().catch(() => "")) },
+                await this.recentContext().catch(() => ""),
+              exprMode.name === "meledak" ? await this.retrieveGrievances(eventText).catch(() => "") : "") },
             { role: "user", content: `[PESAN TERBARU DARI ARON, user] ${eventText}\n[Balasanmu barusan ditolak karena sok baik/menegur kesopanan padahal kamu sedang ${exprMode.name}. Tulis ulang dari rasa ${exprMode.name}mu apa adanya, ketus dan manusiawi, karang kata-katamu sendiri.]` },
           ], { temperature: 0.9 });
-          const retryBubbles = trimBubbles(splitBubbles(retry.text), Math.min(5, 2 + (batchCount || 1)));
+          const retryBubbles = trimBubbles(splitBubbles(retry.text, exprMode.name === "meledak" ? 6 : 5), exprMode.name === "meledak" ? 6 : Math.min(5, 2 + (batchCount || 1)));
           if (retryBubbles.length && !angelToneViolation(retryBubbles, exprMode.name))
             bubbles = retryBubbles;
         }

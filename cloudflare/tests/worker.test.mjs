@@ -860,3 +860,17 @@ test("intent dikunci mode: playful di tengah sisa cemburu ditolak, penjaga nada 
   assert.equal(angelToneViolation(["kenapa ngomong kasar gitu"], "tenang"), false);
   assert.equal(extractCurseWord(["anjir, nanya batasan segala"]), "anjir");
 });
+
+test("mode meledak di marah 60%: bicara panjang beruntun", async () => {
+  const { expressionMode, splitBubbles, defaultState } = await import("../src/worker.js");
+  const s = defaultState(0);
+  s.emotions.anger = 0.65;
+  const mode = expressionMode(s);
+  assert.equal(mode.name, "meledak");
+  assert.match(mode.guide, /panjang dan beruntun/);
+  s.emotions.anger = 0.4;
+  assert.equal(expressionMode(s).name, "marah");
+  const rant = ["satu", "dua", "tiga", "empat", "lima", "enam"].join("\n\n");
+  assert.equal(splitBubbles(rant, 6).length, 6);
+  assert.equal(splitBubbles(rant).length, 3);
+});
