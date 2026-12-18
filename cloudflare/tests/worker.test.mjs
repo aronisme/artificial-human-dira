@@ -811,3 +811,32 @@ test("selfie sexy/vulgar terbuka dan outfit nyambung keseharian", async () => {
     { prompt: "wearing a red satin dress in my bedroom", privacy: "vulgar" }, s, 42);
   assert.equal(own.outfit, null, "outfit pilihan Dira tidak ditimpa kode");
 });
+
+test("ekspresi emosi manusia: tersinggung menaikkan marah, mode dan contoh bergilir", async () => {
+  const { appraisalEmotionFloor, expressionMode, pickExpressionExamples,
+    updateSisaRasa, decayEmotions, defaultState } = await import("../src/worker.js");
+  const floor = appraisalEmotionFloor({ offense: 0.8, hurt: 0.4 });
+  assert.ok(floor.anger > 0.25, "tersinggung harus menaikkan marah nyata");
+  assert.ok(floor.disappointment > 0.1);
+  const s = defaultState(0);
+  s.emotions.anger = 0.5;
+  const mode = expressionMode(s);
+  assert.equal(mode.name, "marah");
+  assert.equal(mode.curse, 2);
+  const calm = defaultState(0);
+  assert.equal(expressionMode(calm).curse, 0);
+  const first = pickExpressionExamples(s, "marah", () => 0);
+  const second = pickExpressionExamples(s, "marah", () => 0);
+  assert.ok(first.length >= 2 && second.length >= 2);
+  assert.ok(!second.some((t) => first.includes(t)), "contoh tidak boleh diulang berurutan");
+  updateSisaRasa(s, { offense: 0.8 });
+  assert.equal(s.sisa_rasa.kind, "marah");
+  const left = s.sisa_rasa.left;
+  updateSisaRasa(s, { pleasant: 0.8, offense: 0 });
+  assert.ok(!s.sisa_rasa || s.sisa_rasa.left < left, "perbaikan nyata melunakkan sisa rasa");
+  const tired = defaultState(0);
+  tired.updated_at = 0;
+  tired.body.fatigue = 0.9; tired.body.sleepiness = 0.8;
+  decayEmotions(tired, 3600000);
+  assert.ok(tired.energy < 0.35, "energi harus sinkron dengan lelah badan");
+});
