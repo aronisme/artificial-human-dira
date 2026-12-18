@@ -905,3 +905,19 @@ test("badass: bahasa batasan formal ditolak di mode negatif, intent batasan dise
   alignIntentToMode(s, perception, "biarin");
   assert.match(perception.intent, /mengungkapkan rasa/);
 });
+
+test("ego naik saat tersinggung lelah, turun saat sayang hasrat dan dibujuk", async () => {
+  const { egoLevel, egoGuide, defaultState, angelToneViolation } = await import("../src/worker.js");
+  const s = defaultState(0);
+  s.emotions.jealousy = 0.7; s.emotions.anger = 0.4; s.body.fatigue = 0.8;
+  s.sisa_rasa = { kind: "marah", strength: 0.6, left: 3 };
+  const high = egoLevel(s, { offense: 0.8 });
+  assert.ok(high >= 0.6, String(high));
+  assert.match(egoGuide(high), /gengsi/);
+  const s2 = defaultState(0);
+  s2.emotions.affection = 0.9; s2.body.desire = 0.8; s2.emotions.relief = 0.6;
+  const low = egoLevel(s2, { pleasant: 0.8, offense: 0 });
+  assert.ok(low < 0.4, String(low));
+  assert.match(egoGuide(low), /rendah/);
+  assert.equal(angelToneViolation(["tubuh sama kesetiaan aku nggak dijual"], "marah"), true);
+});

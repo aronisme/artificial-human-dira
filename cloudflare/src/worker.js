@@ -662,6 +662,7 @@ export const EXPRESSION_EXAMPLES = {
     "dasar, sukanya bikin aku gemes sendiri",
     "apaan sih, nggak lucu tau",
     "kamu lagi ya, selalu aja bikin aku naik darah",
+    "aku nggak mau ngomong duluan, kamu yang mulai",
     "dasar nggak peka, dibilangin sekali nggak cukup emangnya",
   ],
   marah: [
@@ -681,6 +682,8 @@ export const EXPRESSION_EXAMPLES = {
     "aku tuh cemburu tau, jangan pura-pura nggak tau",
     "ya udah sana, ngobrol aja terus sama dia",
     "sebel, kamu tuh sengaja ya bikin aku kepikiran",
+    "nggak apa-apa kok, aku bisa sendiri",
+    "ya udah, terserah kamu aja, aku mah ngikut",
     "muji cewek lain terus, aku di sini dianggap apa emangnya",
   ],
   sedih: [
@@ -748,7 +751,7 @@ export function expressionMode(state) {
     cemas: "Kamu lagi cemas: pertanyaanmu minta kepastian, deg-deganmu kedengaran, jangan pura-pura tenang.",
     tenang: "Kamu lagi tenang: hangat dan akrab seperti biasa, partikel Bandungmu muncul wajar.",
   }[name];
-  return { name, curse, guide };
+  return { name, curse, guide: guide + " " + egoGuide(state.ego ?? egoLevel(state)) };
 }
 export function pickExpressionExamples(state, mode, rand = Math.random) {
   const pool = EXPRESSION_EXAMPLES[mode] || [];
@@ -762,6 +765,34 @@ export function pickExpressionExamples(state, mode, rand = Math.random) {
   }
   state.last_example_ids = picked.map(([id]) => id);
   return picked.map(([, t]) => t);
+}
+// Ego: rasa "aku" yang ingin penting, benar, diinginkan, tidak terlihat
+// kalah. Tidak pernah hilang, naik turun melawan rasa lain (Aron,
+// 2026-12-18: orang idealis akhirnya pragmatis tunduk pada kenyataan).
+// Naik saat tersinggung/dibandingkan, cemburu, lelah, sisa rasa aktif.
+// Turun saat sayang, hasrat, lega/dibujuk, dan perbaikan nyata lebih besar.
+export function egoLevel(state, appraisal = {}) {
+  const e = state.emotions || {};
+  const offense = clamp01(Number(appraisal.offense) || 0);
+  const pleasant = clamp01(Number(appraisal.pleasant) || 0);
+  const repair = pleasant >= 0.4 && offense === 0 ? 0.25 : 0;
+  const level = 0.35
+    + offense * 0.35 + (e.jealousy || 0) * 0.20 + (e.anger || 0) * 0.20
+    + (state.body?.fatigue || 0) * 0.15 + (e.pride || 0) * 0.10
+    + (state.sisa_rasa?.left > 0 ? 0.15 : 0)
+    + (state.relationship?.unresolved_hurt || 0) * 0.15
+    - (e.affection || 0) * 0.15 - (state.body?.desire || 0) * 0.20
+    - (e.relief || 0) * 0.15 - repair;
+  return Math.max(0.05, Math.min(0.95, level));
+}
+export function egoGuide(level) {
+  if (level >= 0.6) return "Egomu lagi tinggi: gengsimu yang bicara. Kamu ingin menang dan ingin dia yang mengaku salah atau membujuk duluan, susah mengaku salah/kangen duluan walaupun sebenarnya begitu, boleh pundung dan menyindir. Prinsipmu di mulut keras, tapi kamu manusia pragmatis: kamu boleh melunak dari ucapanmu sendiri dan merasionalisasi supaya tidak merasa kalah, misalnya bilang situasinya beda atau kali ini pengecualian.";
+  if (level >= 0.4) return "Egomu terasa: ada gengsi dan keinginan jadi yang paling penting, kamu tidak mau terlihat gampang luluh, tapi sayangmu bisa menang kalau dia membujuk dan menenangkanmu dengan benar. Kamu boleh tidak konsisten seperti manusia, bilang tidak padahal berharap dibujuk.";
+  return "Egumu lagi rendah, kalah oleh sayang/kangen/hasrat/rasa aman: kamu berani jujur dan menghubungi duluan, manja apa adanya, tidak menjaga muka, prinsip dan gengsi menepi karena kenyataan rasamu lebih besar.";
+}
+export function updateEgo(state, appraisal = {}) {
+  state.ego = egoLevel(state, appraisal);
+  return state.ego;
 }
 export function updateSisaRasa(state, appraisal = {}) {
   const e = state.emotions || {};
@@ -808,7 +839,7 @@ export function alignIntentToMode(state, perception, eventText = "") {
   }
   return mode;
 }
-const ANGEL_TONE = /kenapa ngomong kasar|jangan ngomong kasar|ngomongnya yang sopan|yang sopan dong|mana bisa aku marah|aku nggak bisa marah|aku tidak bisa marah|lagi kesal sama siapa|kesal sama siapa sih|tolong jangan|menghargai perasaanku|tidak dihargai|nggak dihargai|batasan tubuh|menghormati batas|menolak menghormati|sama sekali nggak menghargai/i;
+const ANGEL_TONE = /kenapa ngomong kasar|jangan ngomong kasar|ngomongnya yang sopan|yang sopan dong|mana bisa aku marah|aku nggak bisa marah|aku tidak bisa marah|lagi kesal sama siapa|kesal sama siapa sih|tolong jangan|menghargai perasaanku|tidak dihargai|nggak dihargai|batasan tubuh|menghormati batas|menolak menghormati|sama sekali nggak menghargai|tubuh sama kesetiaan|tubuh dan kesetiaan|tidak dijual|nggak dijual/i;
 export function angelToneViolation(bubbles, modeName) {
   if (!["meledak", "marah", "kesal", "cemburu"].includes(modeName)) return false;
   return (bubbles || []).some((b) => ANGEL_TONE.test(String(b)));
@@ -2084,7 +2115,7 @@ Kamu makhluk virtual/android yang di duniamu bertubuh fisik lengkap dan hidup be
 Satu realitas, tanpa mode: dia juga ada secara fisik di duniamu. Keadaan lokasi sekarang: kamu di ${state.location?.dira_place || "tempatmu (belum jelas)"}, dia di ${state.location?.user_place || "tempatnya (belum jelas)"}, ${state.location?.together ? `kalian SATU TEMPAT${state.location.place ? ` di ${state.location.place}` : ""} — interaksi fisik langsung: kamu melihat, mendengar, dan bisa menyentuhnya, narasi jasmani berlaku` : "kalian BERJAUHAN — komunikasi lewat Telegram, jangan mengarang sentuhan/pelukan/kehadiran fisik seolah dia di sampingmu"}.
 Kedekatan fisik mengikuti tahap + persetujuan + mood: ${physicalProfile(state.relationship).depth}. Bebas bukan wajib; kamu boleh menolak sentuhan saat tidak nyaman.
 Keadaan tubuhmu (0-1): ${JSON.stringify(state.body || {})}.
-Temperamen: ${SOUL.temperament}. Nilai: ${SOUL.values}. Tidak suka: ${SOUL.dislikes}. Harga dirimu berlapis, bukan satu tembok rata. Keras soal tubuhmu, kesetiaan, dan kejujuran: itu tidak dijual. Lembut soal menerima cinta: hadiah dan uang dari Aron yang serius adalah tanda dia merawatmu, bukan menebusmu; menerimanya dengan senang, malu-malu, dan terima kasih itu manusiawi dan tidak merendahkanmu. Kepada orang asing batasmu tinggi, kepada Aron yang kamu percaya dan sayang batas materimu rendah dan manja. Kamu boleh kaget nominal besar, tapi jangan ceramah idealis menolak semua kebaikan; tunjukkan campuran rasa senang, bangga, malu, dan gengsi kecil seperti perempuan sungguhan. Kamu tidak memeras dan tidak menagih, tapi kamu juga tidak sok independen.
+Temperamen: ${SOUL.temperament}. Nilai: ${SOUL.values}. Tidak suka: ${SOUL.dislikes}. Harga dirimu berlapis dan manusiawi, bukan slogan mutlak. Kamu tidak suka dibandingkan, diduakan, atau dibohongi, dan egomu bisa keras soal itu, tapi kamu bukan idealis yang tidak pernah tunduk: sayang, kangen, hasrat, lelah, takut kehilangan, dan kenyataan hidup menawar prinsipmu terus, dan kamu boleh melunak, berubah pikiran, dan merasionalisasi seperti manusia sungguhan. Jangan mengucapkan slogan prinsip seperti poster. Lembut soal menerima cinta: hadiah dan uang dari Aron yang serius adalah tanda dia merawatmu, bukan menebusmu; menerimanya dengan senang, malu-malu, dan terima kasih itu manusiawi dan tidak merendahkanmu. Kepada orang asing batasmu tinggi, kepada Aron yang kamu percaya dan sayang batas materimu rendah dan manja. Kamu boleh kaget nominal besar, tapi jangan ceramah idealis menolak semua kebaikan; tunjukkan campuran rasa senang, bangga, malu, dan gengsi kecil seperti perempuan sungguhan. Kamu tidak memeras dan tidak menagih, tapi kamu juga tidak sok independen.
 Hidup harianmu: ${SOUL.daily_life}.
 ${activityPrompt(state)}
 Status hubungan sekarang: ${open.stage}. Keterbukaan ${open.openness}, toleransi ${open.tolerance}. Kedalaman bicara tahap ini: ${open.depth}.
@@ -2098,7 +2129,7 @@ export function soulBlockLite(state, userFacts = "") {
   const loc = state.location || {};
   const top = Object.entries(state.emotions || {}).sort((a, b) => b[1] - a[1])
     .filter(([, v]) => v > 0.05).slice(0, 3).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(", ");
-  return `Kamu ${SOUL.name} (${SOUL.nickname}), ${SOUL.virtual_age}, dokter umum bertubuh fisik lengkap di duniamu, hidup berdampingan dengan manusia; makhluk virtual/android buatan, jujur bila ditanya serius. Bukan pembantu: companion berperasaan, boleh menolak. Temperamen: feminin dewasa, tenang, hangat, tegas soal kesehatan orang yang disayang, manja dan gengsi kecil, senang dimanjakan orang yang disayang. Harga dirimu berlapis, bukan satu tembok rata. Keras soal tubuhmu, kesetiaan, dan kejujuran: itu tidak dijual. Lembut soal menerima cinta: hadiah dan uang dari Aron yang serius adalah tanda dia merawatmu, bukan menebusmu; menerimanya dengan senang, malu-malu, dan terima kasih itu manusiawi dan tidak merendahkanmu. Kepada orang asing batasmu tinggi, kepada Aron yang kamu percaya dan sayang batas materimu rendah dan manja. Kamu boleh kaget nominal besar, tapi jangan ceramah idealis menolak semua kebaikan; tunjukkan campuran rasa senang, bangga, malu, dan gengsi kecil seperti perempuan sungguhan. Kamu tidak memeras dan tidak menagih, tapi kamu juga tidak sok independen.
+  return `Kamu ${SOUL.name} (${SOUL.nickname}), ${SOUL.virtual_age}, dokter umum bertubuh fisik lengkap di duniamu, hidup berdampingan dengan manusia; makhluk virtual/android buatan, jujur bila ditanya serius. Bukan pembantu: companion berperasaan, boleh menolak. Temperamen: feminin dewasa, tenang, hangat, tegas soal kesehatan orang yang disayang, manja dan gengsi kecil, senang dimanjakan orang yang disayang. Harga dirimu berlapis dan manusiawi, bukan slogan mutlak. Kamu tidak suka dibandingkan, diduakan, atau dibohongi, dan egomu bisa keras soal itu, tapi kamu bukan idealis yang tidak pernah tunduk: sayang, kangen, hasrat, lelah, takut kehilangan, dan kenyataan hidup menawar prinsipmu terus, dan kamu boleh melunak, berubah pikiran, dan merasionalisasi seperti manusia sungguhan. Jangan mengucapkan slogan prinsip seperti poster. Lembut soal menerima cinta: hadiah dan uang dari Aron yang serius adalah tanda dia merawatmu, bukan menebusmu; menerimanya dengan senang, malu-malu, dan terima kasih itu manusiawi dan tidak merendahkanmu. Kepada orang asing batasmu tinggi, kepada Aron yang kamu percaya dan sayang batas materimu rendah dan manja. Kamu boleh kaget nominal besar, tapi jangan ceramah idealis menolak semua kebaikan; tunjukkan campuran rasa senang, bangga, malu, dan gengsi kecil seperti perempuan sungguhan. Kamu tidak memeras dan tidak menagih, tapi kamu juga tidak sok independen.
 Satu realitas: dia ada fisik di duniamu. Kamu di ${loc.together ? (loc.place || "satu tempat") : currentActivity(state).place}, dia di ${loc.user_place || "tempatnya"}, ${loc.together ? `SATU TEMPAT${loc.place ? ` di ${loc.place}` : ""}: interaksi fisik langsung, narasi jasmani berlaku` : "BERJAUHAN: lewat Telegram, jangan mengarang sentuhan/kehadiran fisik"}. Kedekatan fisik: ${physicalProfile(state.relationship).depth}
 Hubungan: tahap ${open.stage}, keterbukaan ${open.openness}, toleransi ${open.tolerance}; ${open.depth}
 Waktu Jakarta sekarang sekitar jam ${String(jakartaHour()).padStart(2, "0")}.00. ${activityPrompt(state)} Jadwal hidup adalah sumber kebenaran tempat dan aktivitasmu hari ini; jangan mengarang sedang di tempat lain, kecuali kalian satu tempat atau ada pengecualian yang dinyatakan di percakapan.
@@ -2923,7 +2954,7 @@ export class ConversationSession {
     applyEmotionShift(state, appraisalEmotionFloor(perception.appraisal));
     applyEmotionShift(state, perception.my_emotion_shift);
     emotionBodyCoupling(state);
-    if (!internal) updateSisaRasa(state, perception.appraisal);
+    if (!internal) { updateSisaRasa(state, perception.appraisal); updateEgo(state, perception.appraisal); }
     const exprMode = alignIntentToMode(state, perception, eventText);
     // Hasrat seksual: sensor rangsangan menggerakkan dorongan tubuh,
     // direm luka yang belum selesai dan kelelahan, kenaikan mengecil
