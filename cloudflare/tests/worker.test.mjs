@@ -891,3 +891,17 @@ test("penjaga atribusi pemahaman tentang Aron dan kategori sifat buruk", async (
     conclusion: "cenderung meminta foto hot" }, 5);
   assert.equal(dup.aspect, "kebiasaan_minta_foto_hot");
 });
+
+test("badass: bahasa batasan formal ditolak di mode negatif, intent batasan diselaraskan", async () => {
+  const { angelToneViolation, alignIntentToMode, defaultState } = await import("../src/worker.js");
+  assert.equal(angelToneViolation(["tolong jangan ngomong gitu lagi ke aku"], "marah"), true);
+  assert.equal(angelToneViolation(["itu menyakitkan dan sama sekali nggak menghargai perasaanku"], "meledak"), true);
+  assert.equal(angelToneViolation(["oh jadi aku kurang cantik ya, sana aja pacaran sama dia"], "marah"), false);
+  const s = defaultState(0);
+  s.emotions.anger = 0.5;
+  s.sisa_rasa = { kind: "marah", strength: 0.5, left: 3 };
+  const perception = { intent: "set_boundary", stance: "firm",
+    initiative: { type: "set_boundary", strength: 0.6, content: "" } };
+  alignIntentToMode(s, perception, "biarin");
+  assert.match(perception.intent, /mengungkapkan rasa/);
+});
