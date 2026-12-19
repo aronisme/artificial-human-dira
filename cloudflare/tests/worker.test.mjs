@@ -42,7 +42,7 @@ test("emosi meluruh dan geseran dibatasi", () => {
   decayEmotions(s, 8 * 3600000); // waktu paruh anger 8 jam
   assert.ok(Math.abs(s.emotions.anger - 0.5) < 0.01);
   applyEmotionShift(s, { joy: 5, bogus: 1 });
-  assert.equal(s.emotions.joy, 0.35);
+  assert.equal(s.emotions.joy, 0.2); // cap shift per episode
 });
 
 test("keterbukaan tumbuh mengikuti tahap, luka menutup", () => {
@@ -982,4 +982,16 @@ test("pujian bukan hinaan, usaha baikan dan perilaku baik memulihkan", async () 
   const s = defaultState(0); s.relationship.unresolved_hurt = 0.5;
   assert.equal(applyGoodBehavior(s, { appraisal: { pleasant: 0.6, offense: 0 } }), true);
   assert.ok(s.relationship.unresolved_hurt < 0.5 && s.repair_progress > 0);
+});
+
+test("rem saturasi emosi negatif bekerja", async () => {
+  const { applyEmotionShift, defaultState } = await import("../src/worker.js");
+  const s = defaultState(0);
+  s.emotions.anger = 0.94; s.emotions.disappointment = 0.96;
+  applyEmotionShift(s, { anger: 0.7, disappointment: 0.9 });
+  assert.ok(s.emotions.anger < 0.96, `anger ${s.emotions.anger}`);
+  assert.ok(s.emotions.disappointment < 0.98);
+  const s2 = defaultState(0); s2.emotions.anger = 0.3;
+  applyEmotionShift(s2, { anger: 0.2 });
+  assert.ok(s2.emotions.anger > 0.35);
 });

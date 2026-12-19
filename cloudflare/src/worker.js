@@ -577,7 +577,7 @@ export function normalizeEmotionShift(shift = {}) {
   for (const [k, v] of Object.entries(shift || {})) {
     const key = EMOTIONS.includes(k) ? k : EMOTION_ALIASES[k];
     if (!key) continue;
-    out[key] = Math.max(-0.35, Math.min(0.35, (out[key] || 0) + (Number(v) || 0)));
+    out[key] = Math.max(-0.2, Math.min(0.2, (out[key] || 0) + (Number(v) || 0)));
   }
   return out;
 }
@@ -591,6 +591,11 @@ export function applyEmotionShift(state, shift = {}) {
     // emosi sesaat. Di atas 60% malu nyaris berhenti naik.
     let factor = 1;
     if (raw > 0 && k === "shame" && cur > 0.6) factor = 0.2;
+    // Rem saturasi: manusia tidak hidup di marah 94% seharian.
+    if (raw > 0 && ["anger","sadness","disappointment","jealousy","anxiety","fear"].includes(k)) {
+      if (cur > 0.85) factor = 0.05;
+      else if (cur > 0.6) factor = 0.2;
+    }
     if (raw > 0 && k === "relief") factor = 0.5;
     const delta = raw > 0 ? raw * (1 - cur) * factor : raw * cur;
     state.emotions[k] = clamp01(cur + delta);
@@ -2541,14 +2546,34 @@ export class ConversationSession {
     }
   }
 
-  async retrieveMemories(text) {
+  async retrieveMemories(text, state = null) {
     await this.ensureSchema();
     const words = [...new Set(String(text).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3))].slice(0, 12);
     const { results } = await this.env.DB.prepare(
       `SELECT * FROM dira_memories ORDER BY importance DESC, intensity DESC LIMIT 60`).all();
     const now = Date.now();
-    return (results || []).map((m) => ({ ...m, score: scoreMemory(m, words, now) }))
-      .filter(m => m.score > 0.12).sort((a, b) => b.score - a.score).slice(0, 6);
+    const scored = (results || []).map((m) => ({ ...m, score: scoreMemory(m, words, now) }))
+      .filter(m => m.score > 0.12).sort((a, b) => b.score - a.score);
+    // Diet memori buruk: ruminasi memberi makan marahnya sendiri.
+    // Maks 2 luka belum selesai per prompt, yang baru ditampilkan
+    // diistirahatkan, dan sejarah baik ikut menyeimbangkan.
+    const recent = new Set(state?.recent_memory_ids || []);
+    const picked = []; let neg = 0;
+    for (const m of scored) {
+      if (picked.length >= 6) break;
+      const isNeg = m.valence < 0 && !m.resolved;
+      if (isNeg && neg >= 2) continue;
+      if (isNeg && recent.has(m.id)) continue;
+      picked.push(m); if (isNeg) neg++;
+    }
+    if (picked.filter(m => m.valence >= 0).length < 2) {
+      for (const m of scored) {
+        if (picked.length >= 6) break;
+        if (m.valence >= 0 && !picked.includes(m)) picked.push(m);
+      }
+    }
+    if (state) state.recent_memory_ids = [...picked.map(m => m.id), ...(state.recent_memory_ids || [])].slice(0, 12);
+    return picked;
   }
 
 
@@ -2803,7 +2828,7 @@ export class ConversationSession {
 
   async perceive(state, health, eventText, batchRef = null, onAck = null) {
     await this.refreshGallerySummary(state);
-    const memories = await this.retrieveMemories(eventText);
+    const memories = await this.retrieveMemories(eventText, state);
     const recentContext = await this.recentContext();
     const userModel = await this.loadUserModel(6, 500).catch(() => "");
     const userFacts = await this.loadUserFacts().catch(() => "");
@@ -3079,6 +3104,10 @@ export class ConversationSession {
     applyEmotionShift(state, appraisalEmotionFloor(perception.appraisal));
     applyRelationshipFloor(state);
     applyEmotionShift(state, perception.my_emotion_shift);
+    if (!internal && perception.repair_attempt) {
+      for (const k of ["anger","disappointment","sadness","jealousy"])
+        state.emotions[k] = clamp01((state.emotions[k] || 0) * 0.9);
+    }
     emotionBodyCoupling(state);
     if (!internal) { updateSisaRasa(state, perception.appraisal); updateEgo(state, perception.appraisal); }
     if (!internal && perception.keluhan_spesifik) {
