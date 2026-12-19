@@ -995,3 +995,18 @@ test("rem saturasi emosi negatif bekerja", async () => {
   applyEmotionShift(s2, { anger: 0.2 });
   assert.ok(s2.emotions.anger > 0.35);
 });
+
+test("takut punya objek: kesadaran kehilangan menahan keras kepala", async () => {
+  const { applyLossAwareness, detectLossRisk, defaultState } = await import("../src/worker.js");
+  assert.ok(detectLossRisk("Aku akan diam beberapa hari agar kamu tenang") >= 1);
+  assert.ok(detectLossRisk("Apa hubungan kita masih bisa dipertahankan?") >= 1);
+  const s = defaultState(0); s.ego = 0.8;
+  const p = { appraisal: { loss_risk: 0.2 } };
+  assert.equal(applyLossAwareness(s, p, "Aku akan diam beberapa hari"), true);
+  assert.equal(s.fear_object, "kehilangan Aron");
+  assert.ok(s.emotions.fear >= 0.25);
+  assert.ok(s.ego < 0.8);
+  assert.ok(p.reaction_context.includes("kehilangan Aron"));
+  const s2 = defaultState(0);
+  assert.equal(applyLossAwareness(s2, { appraisal: {} }, "halo sayang"), false);
+});
