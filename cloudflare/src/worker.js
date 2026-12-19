@@ -835,11 +835,15 @@ export function detectLossRisk(text) {
   if (/menyerah|capek (sama|dengan) kamu|lelah (sama|dengan) kamu|udah cukup|sudah cukup|terserah kamu/.test(t)) score += 1;
   if (/hubungan kita|masih bisa dipertahankan|putus|pisah|aku pergi|lebih baik aku pergi|tinggalkan|meninggalkan/.test(t)) score += 1;
   if (/gak peduli|nggak peduli|tidak peduli|bodo amat|masa bodoh/.test(t)) score += 0.5;
+  if (/aku (udah |sudah )?(lelah|capek|buntu|menyerah)|gak tau harus apa|nggak tau harus apa|tidak tahu harus apa|harus apa lagi|apa lagi yang harus/.test(t)) score += 1;
   return score;
 }
 
 export function applyLossAwareness(state, perception, eventText) {
-  const score = detectLossRisk(eventText) + clamp01(Number(perception.appraisal?.loss_risk) || 0);
+  let score = detectLossRisk(eventText) + clamp01(Number(perception.appraisal?.loss_risk) || 0);
+  // Kumulatif: usaha baikan berulang yang terus ditolak membuat
+  // pasangan lelah; risiko kehilangan naik walau dia tidak bilang pergi.
+  if ((state.repair_progress || 0) >= 0.6 && (state.emotions?.anger || 0) >= 0.5) score += 0.8;
   if (score < 0.8) return false;
   // Takut punya objek: kehilangan Aron. Kesadaran ini menahan keras
   // kepala, menurunkan ego, dan menggerakkan mendekat, bukan menjauh.

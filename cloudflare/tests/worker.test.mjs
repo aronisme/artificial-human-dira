@@ -1010,3 +1010,9 @@ test("takut punya objek: kesadaran kehilangan menahan keras kepala", async () =>
   const s2 = defaultState(0);
   assert.equal(applyLossAwareness(s2, { appraisal: {} }, "halo sayang"), false);
 });
+
+test("kelelahan pasangan terbaca sebagai risiko kehilangan", async () => {
+  const { detectLossRisk } = await import("../src/worker.js");
+  assert.ok(detectLossRisk("Aku lelah") >= 1);
+  assert.ok(detectLossRisk("Aku buntu. Gak tau harus apa lagi buat kamu") >= 1);
+});
