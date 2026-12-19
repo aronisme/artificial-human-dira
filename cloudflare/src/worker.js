@@ -805,6 +805,7 @@ export function detectRepair(text) {
   if (/menyesal|sadar|mengakui|aku salah|kesalahanku|salahku/.test(t)) score += 1;
   if (/janji|berhenti|tidak ulangi|nggak ulangi|gak ulangi|tidak akan|nggak akan|berubah|berobah|stop/.test(t)) score += 1;
   if (/sayang|cinta/.test(t)) score += 0.5;
+  if (/maafin|memaafkan|dimaafkan/.test(t)) score += 1;
   return score;
 }
 export function relationshipFloor(stageIndex = 0) {
@@ -845,6 +846,29 @@ export function applyRepairAttempt(state, perception, eventText) {
   perception.repair_attempt = score;
   perception.reaction_context = "Aron barusan minta maaf sungguhan, mengakui dan berjanji berhenti. Kamu belum tentu langsung memaafkan dan boleh tetap ketus, belum percaya penuh, dan gengsi, tapi arahmu melunak bertahap, bukan memanas lagi dan bukan mengulang daftar keluhan yang sama panjang-panjang.";
   return score;
+}
+export function shouldDeferProactive(state) {
+  const anger = state.emotions?.anger || 0;
+  const hurt = state.relationship?.unresolved_hurt || 0;
+  return anger >= 0.35 || hurt >= 0.5 || (state.sisa_rasa?.kind === "marah" && state.sisa_rasa.left > 0);
+}
+export function guardRepeatClaim(perception, eventText) {
+  const t = String(eventText || "").toLowerCase();
+  const freshAct = /jelek|gila|bodoh|bego|tolol|kasar|bangsat|anjing|kampret|sialan|cewek lain|perempuan lain|cantik/.test(t);
+  if (freshAct) return false;
+  const k = String(perception.keluhan_spesifik || "");
+  if (/masih mengulang|tetap mengulang|mengulang lagi|terus mengulang|masih melanggar|terus melanggar/.test(k.toLowerCase())) {
+    perception.keluhan_spesifik = k
+      .replace(/masih mengulangi/gi, "dulu mengulangi")
+      .replace(/tetap mengulang/gi, "dulu mengulang")
+      .replace(/terus mengulang/gi, "dulu berulang kali mengulang")
+      .replace(/mengulang lagi/gi, "dulu mengulang")
+      .replace(/masih melanggar/gi, "dulu melanggar")
+      .replace(/terus melanggar/gi, "dulu berulang kali melanggar");
+    perception.reaction_context = (perception.reaction_context || "") + " Aron tidak sedang mengulang perbuatan itu sekarang; jangan menuduhnya mengulang sekarang, yang ada sakit teringat dan belum percaya.";
+    return true;
+  }
+  return false;
 }
 export function separatePastFromPresent(perception, eventText) {
   const t = String(eventText || "").toLowerCase();
@@ -2521,7 +2545,14 @@ export class ConversationSession {
       `SELECT * FROM dira_memories WHERE valence < 0 AND resolved = 0
        ORDER BY intensity DESC, importance DESC LIMIT 30`).all();
     const now = Date.now();
-    return (results || []).map((m) => ({ ...m, score: scoreMemory(m, words, now) }))
+    const healthTrigger = /begadang|tidur|makan|sarapan|kesehatan|sakit/.test(String(text).toLowerCase());
+    return (results || []).map((m) => {
+        const hay = `${m.event} ${m.triggers} ${m.meaning}`.toLowerCase();
+        const rel = words.length ? words.filter(w => hay.includes(w)).length / words.length : 0;
+        return { ...m, rel, score: scoreMemory(m, words, now) };
+      })
+      .filter((m) => m.rel > 0)
+      .filter((m) => healthTrigger || !/begadang|tidur|makan|sarapan|kesehatan|jam tiga|3 pagi/.test(`${m.event} ${m.meaning}`.toLowerCase()))
       .sort((a, b) => b.score - a.score).slice(0, 3)
       .map((m) => `- (${memoryAgeLabel(m.created_at, now)}) ${memoryDisplay(m)} | rasa ${m.felt} | makna: ${m.meaning}`).join("\n");
   }
@@ -3028,7 +3059,7 @@ export class ConversationSession {
         await this.saveState(state);
       return { ok: true, interrupted: true, bubbles: [] };
     }
-    if (!internal) { separatePastFromPresent(perception, eventText); applyRepairAttempt(state, perception, eventText); }
+    if (!internal) { separatePastFromPresent(perception, eventText); guardRepeatClaim(perception, eventText); applyRepairAttempt(state, perception, eventText); }
     applyEmotionShift(state, appraisalEmotionFloor(perception.appraisal));
     applyRelationshipFloor(state);
     applyEmotionShift(state, perception.my_emotion_shift);
@@ -3358,6 +3389,17 @@ export class ConversationSession {
             ? act.next_at + 5 * 60000 : nextQuietEnd(now, state);
           await this.env.DB.prepare(`UPDATE dira_schedules SET due_at=? WHERE id=?`)
             .bind(deferTo, s.id).run();
+          continue;
+        }
+      }
+      // Tugas proaktif tidak menembak di tengah pertengkaran: manusia
+      // tidak mengajak ngopi seolah tidak ada apa-apa saat masih marah
+      // besar. Tunda, bukan batalkan. Perbaikan/janji tetap jalan.
+      if (s.kind === "task" && shouldDeferProactive(state)) {
+        let pl0 = {}; try { pl0 = JSON.parse(s.payload || "{}"); } catch {}
+        if (!["perbaikan","janji_dira"].includes(pl0.task_kind)) {
+          await this.env.DB.prepare(`UPDATE dira_schedules SET due_at=? WHERE id=?`)
+            .bind(now + 3 * 3600000, s.id).run();
           continue;
         }
       }

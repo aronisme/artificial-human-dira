@@ -958,3 +958,17 @@ test("memori lama dipisah dari perbuatan baru", async () => {
   const floor = appraisalEmotionFloor({ remembered_hurt: 1 });
   assert.ok(floor.sadness > 0 && floor.anger === 0);
 });
+
+test("tugas proaktif direm saat marah dan klaim mengulang dijaga", async () => {
+  const { shouldDeferProactive, guardRepeatClaim, defaultState } = await import("../src/worker.js");
+  const s = defaultState(0);
+  s.emotions.anger = 0.56; s.relationship.unresolved_hurt = 0.72;
+  assert.equal(shouldDeferProactive(s), true);
+  s.emotions.anger = 0.1; s.relationship.unresolved_hurt = 0.2; s.sisa_rasa = null;
+  assert.equal(shouldDeferProactive(s), false);
+  const perception = { keluhan_spesifik: "Kamu minta maaf lagi padahal masih mengulangi perilaku yang melanggar batasku" };
+  assert.equal(guardRepeatClaim(perception, "Udah maafin aku?"), true);
+  assert.ok(!/masih mengulangi/.test(perception.keluhan_spesifik));
+  const fresh = { keluhan_spesifik: "kamu masih mengulangi mengejekku" };
+  assert.equal(guardRepeatClaim(fresh, "kamu jelek"), false);
+});
