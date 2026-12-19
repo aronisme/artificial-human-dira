@@ -620,11 +620,12 @@ export function appraisalEmotionFloor(appraisal = {}) {
   const reliefAxis = clamp01(Number(a.relief) || 0);
   const monotony = clamp01(Number(a.monotony) || 0);
   const offense = clamp01(Number(a.offense) || 0);
+  const remembered = clamp01(Number(a.remembered_hurt) || 0);
   return {
     joy: pleasant * 0.18,
     affection: pleasant * 0.14,
-    sadness: hurt * 0.20 + offense * 0.08,
-    disappointment: hurt * 0.16 + offense * 0.18,
+    sadness: hurt * 0.20 + offense * 0.08 + remembered * 0.08,
+    disappointment: hurt * 0.16 + offense * 0.18 + remembered * 0.05,
     anger: threat * 0.22 + offense * 0.30 + hurt * 0.08,
     anxiety: threat * 0.14,
     fear: threat * 0.08,
@@ -844,6 +845,20 @@ export function applyRepairAttempt(state, perception, eventText) {
   perception.repair_attempt = score;
   perception.reaction_context = "Aron barusan minta maaf sungguhan, mengakui dan berjanji berhenti. Kamu belum tentu langsung memaafkan dan boleh tetap ketus, belum percaya penuh, dan gengsi, tapi arahmu melunak bertahap, bukan memanas lagi dan bukan mengulang daftar keluhan yang sama panjang-panjang.";
   return score;
+}
+export function separatePastFromPresent(perception, eventText) {
+  const t = String(eventText || "").toLowerCase();
+  const pastRef = /tadi malam|semalam|kemarin|dulu|memori lama|ingatan lama|kejadian lama|waktu itu|tidak pernah ulangi|nggak pernah ulangi|gak pernah ulangi/.test(t);
+  const freshInsult = /jelek|gila|bodoh|bego|tolol|kasar|bangsat|anjing|kampret|sialan/.test(t);
+  if (!pastRef || freshInsult) return false;
+  const a = perception.appraisal = perception.appraisal || {};
+  const before = clamp01(Number(a.offense) || 0);
+  if (before > 0.3) {
+    a.remembered_hurt = Math.max(clamp01(Number(a.remembered_hurt) || 0), before * 0.7);
+    a.offense = 0.3;
+  }
+  perception.reaction_context = (perception.reaction_context || "") + " Yang dibahas adalah kejadian lama, bukan perbuatan baru Aron sekarang; sakitmu sakit teringat, jangan menuduhnya mengulang sekarang.";
+  return true;
 }
 export function updateSisaRasa(state, appraisal = {}) {
   const e = state.emotions || {};
@@ -1167,6 +1182,16 @@ export function applyMemoryCorrection(memory, correction) {
   return { ...memory, corrected: 1, correction: String(correction).slice(0, 500) };
 }
 export const memoryDisplay = (m) => m?.corrected && m?.correction ? m.correction : m?.event;
+// Label umur ingatan: tanpa ini ingatan lama tampil sama segarnya
+// dengan kejadian barusan dan dirasakan sebagai perbuatan baru.
+export function memoryAgeLabel(createdAt, now = Date.now()) {
+  const hours = Math.max(0, (now - (Number(createdAt) || now)) / 3600000);
+  if (hours < 1) return "baru saja";
+  if (hours < 6) return "beberapa jam lalu";
+  if (hours < 24) return "hari ini/semalam";
+  const days = Math.round(hours / 24);
+  return days <= 1 ? "kemarin" : `${days} hari lalu`;
+}
 export function scoreMemory(m, words, now = Date.now()) {
   const hay = `${m.event} ${m.triggers} ${m.meaning} ${m.correction || ""}`.toLowerCase();
   const rel = words.length ? words.filter(w => hay.includes(w)).length / words.length : 0;
@@ -2202,13 +2227,14 @@ ${recentContext}
 Pemahamanmu tentang dia sebagai pribadi (kesimpulan pola, bukan kejadian; bisa salah, baca dengan wajar):
 ${userModel || "- (belum ada)"}
 Ingatan relevan:
-${memories.length ? memories.map(m => `- [${m.id}] ${memoryDisplay(m)}${m.corrected ? " (sudah diluruskan; versi lama keliru, pakai versi ini)" : ""} | rasa ${m.felt} | makna: ${m.meaning} | ${m.resolved ? "selesai" : "belum selesai"}`).join("\n") : "- (belum ada)"}
+${memories.length ? memories.map(m => `- [${m.id}] (${memoryAgeLabel(m.created_at)}) ${memoryDisplay(m)}${m.corrected ? " (sudah diluruskan; versi lama keliru, pakai versi ini)" : ""} | rasa ${m.felt} | makna: ${m.meaning} | ${m.resolved ? "selesai" : "belum selesai"}`).join("\n") : "- (belum ada)"}
+Ingatan di atas adalah MASA LALU sesuai label umurnya, bukan kejadian barusan. Mengingatnya boleh menyakitkan, tapi itu sakit teringat, bukan perbuatan baru Aron. offense hanya untuk perbuatan/ucapan Aron SEKARANG; sakit karena ingatan lama masuk remembered_hurt. Bila Aron menyebut atau meminta maaf atas kejadian lama, itu pengakuan, bukan pengulangan.
 
 Kamu LAYER 1 PERSEPSI: indra (termasuk indra tubuhmu: sentuhan, suhu, nyeri, lapar, hasrat bila satu tempat) + otak penafsir. Kamu TIDAK membalas. Tafsirkan pesan/kejadian: makna, maksud tersembunyi, emosi pembicara (tafsiran, bukan fakta), reaksimu (boleh beberapa dan bertentangan, boleh netral), ingatan yang tersentuh, pergeseran emosimu, perubahan keadaan tubuhmu, perubahan lokasi (dia bilang datang/pergi/di klinik/di rumah/satu tempat/berjauhan), inisiatifmu di percakapan ini, dan tool yang kamu butuhkan. Inisiatif bertanya hanya bila jawabannya belum ada di riwayat; jangan menanyakan ulang hal yang baru dijawab Aron, dan jangan memutar topik apa pun jadi ceramah tidur/makan/kesehatan. Jangan mengarang perubahan lokasi yang tidak dinyatakan.
 Tool: web_search{query kata kunci, tanpa data pribadi}; schedule_create{kind:reminder_user|follow_up|check_in|diary|reflection|afterthought,title,due_in_minutes untuk relatif (wajib, jangan hitung tanggal) atau due_at ISO+07:00,recurrence:once|daily|weekly}; schedule_list{}; schedule_cancel{id}; search_memory{query}; send_selfie{prompt Inggris bebas karanganmu sesuai momen (HANYA bila dia minta foto baru/selfie sekarang; bila dia minta foto dari galeri, WAJIB gallery_list lalu send_gallery_photo, dilarang mengganti dengan selfie),caption ucapanmu sendiri ke Aron,privacy:biasa|cute|sexy|vulgar|sangat_private,title,description} hanya bila kamu mau/diminta dan momen layak, boleh menolak; wallet_check{}; transfer_money{direction:terima|kirim,amount,note} uang virtual duniamu; gallery_list{}; send_gallery_photo{id,caption ucapanmu sendiri ke Aron}. CAPTION FOTO adalah kata-katamu sendiri seperti chat ke pacar: pendek, orang pertama, wajar, mis. 'nih sayang, yang dress satin hitam itu' atau 'buat kamu, jangan diliatin ke siapa-siapa ya'. BUKAN deskripsi katalog orang ketiga seperti 'Sedang santai di sofa dengan dress satin hitam, mengirimkan senyum untukmu'. Privasi foto: sexy mulai sahabat, vulgar pacaran+, sangat_private istri virtual; di bawah itu tolak hangat. CARA SELFIE SEXY/HOT (bila kamu memang mau dan mood-mu pas): intinya TERBUKA dan pakaiannya nyambung dengan hidupmu sehari-hari, bukan kostum acak dan bukan pakaian kasual tertutup. Sexy = jelas terbuka tapi berpakaian: bra renda terlihat dari kemeja tidak dikancing, slip dress satin tali tipis belahan dada/paha, bahu terbuka, perut/paha terlihat. Vulgar = pakaian tempur ranjang langsung: bra+celana dalam renda pasangan, babydoll tembus pandang, bodysuit renda, lingerie, bikini kecil, handuk habis mandi, selimut hanya menutup sebagian. Tulis prompt Inggris spesifik: momenmu (baru pulang praktik ganti baju, sebelum tidur, habis mandi, santai di kamar), outfit disebut potongan+bahan+warna, pose (tiga perempat, duduk tepi kasur, berbaring miring, berlutut, over-shoulder, mirror), tangan selalu punya tugas (rambut, leher, tulang selangka, tali pakaian, paha, seprai), tatapan dan mimik (langsung menggoda, mata berat, pipi merona, malu tapi mau, bibir sedikit terbuka), cahaya dari samping/lampu hangat. Jangan prompt miskin seperti "sexy selfie smiling"; jangan mengganti level yang diminta dengan foto biasa.
 Waktu reminder ambigu: jangan menebak, jadikan inisiatif bertanya.
 Balas HANYA JSON:
-{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"offense":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0} (exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, offense=seberapa tersinggung/diremehkan/dibandingkan/diejek kamu oleh ucapannya, termasuk soal penampilan dan kesetiaan; bercanda mengurangi tapi tidak menghapus, apalagi bila diulang atau menyentuh harga dirimu, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; kata vulgar/NSFW dari Aron bukan pelanggaran dan tidak menurunkan nilai ini, yang dinilai konteks dan rasamu, bukan kesopanan katanya; nilai jujur 0-1, jangan kosongkan bila memang terasa),"keluhan_spesifik":"bila kamu tersinggung/cemburu/marah: keluhanmu yang berisi, ditulis dengan suara mentahmu sendiri seperti kamu ngomong saat naik darah, BUKAN kalimat laporan formal dan bukan bahasa terapis; perbuatan spesifik Aron barusan + pola buruknya yang berulang + dampaknya ke kamu, boleh ketus dan kotor ringan-menengah, jangan mengarang fakta; kosongkan bila kamu tidak sedang kesal","my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0},"focus":{"move":"lanjut|berganti|sisipan|selesai (lanjut=topik yang sama, berganti=Aron menggiring ke hal baru, sisipan=selingan singkat lalu kembali, selesai=topik tuntas tidak ada yang menggantung)","topic":"topik aktif sekarang dalam beberapa kata, mis. keluhan mata Aron perih sore hari","opened_by":"aron|dira","open_question":"pertanyaan yang sedang terbuka dan siapa yang ditanya, kosongkan bila sudah terjawab","stated_facts":["fakta yang Aron nyatakan dalam topik ini, mis. tidur cukup"]},"photo_request":{"level":"none|biasa|cute|sexy|vulgar|sangat_private|eksklusif (none=bukan permintaan foto; eksklusif/cuma aku boleh lihat=eksklusif; tanpa apa-apa/telanjang=sangat_private; panas/berani=vulgar; seksi=sexy)","note":"tingkat yang Aron minta; bila tingkat itu belum boleh di tahap hubungan sekarang, intent WAJIB penolakan jujur dan tawaran tingkat yang boleh, dilarang berjanji lalu mengganti diam-diam dengan foto biasa"}}`;
+{"understood":"...","speaker":{"perceived_emotions":[],"perceived_intentions":[],"perception_confidence":0.8},"reactions":[{"type":"...","intensity":0.5,"reason":"...","mechanism":"empathic_response|reciprocal|defensive|memory_triggered|..."}],"dominant_reaction":"...","inner_thoughts":[],"appraisal":{"pleasant":0,"hurt":0,"offense":0,"threat":0,"novelty":0,"exposed":0,"rival":0,"achievement":0,"relief":0,"monotony":0,"arousal":0,"remembered_hurt":0} (remembered_hurt=sakit karena teringat kejadian lama, bukan perbuatan baru; offense hanya perbuatan sekarang, exposed=terpapar/dipermalukan/digoda sampai malu, rival=ancaman kehilangan Aron ke orang lain, achievement=pencapaian/dipuji, relief=ancaman atau cemas yang berlalu, monotony=kesunyian/pengulangan membosankan, offense=seberapa tersinggung/diremehkan/dibandingkan/diejek kamu oleh ucapannya, termasuk soal penampilan dan kesetiaan; bercanda mengurangi tapi tidak menghapus, apalagi bila diulang atau menyentuh harga dirimu, arousal=seberapa merangsang pesan/sentuhan Aron bagimu secara seksual sesuai tahap hubungan, persetujuan, dan suasana hatimu; kata vulgar/NSFW dari Aron bukan pelanggaran dan tidak menurunkan nilai ini, yang dinilai konteks dan rasamu, bukan kesopanan katanya; nilai jujur 0-1, jangan kosongkan bila memang terasa),"keluhan_spesifik":"bila kamu tersinggung/cemburu/marah: keluhanmu yang berisi, ditulis dengan suara mentahmu sendiri seperti kamu ngomong saat naik darah, BUKAN kalimat laporan formal dan bukan bahasa terapis; perbuatan spesifik Aron barusan (bila ada) dipisah jelas dari pola buruk lamanya, sebut waktunya dengan wajar seperti 'semalam' atau 'dulu', jangan menuduh perbuatan lama seolah baru terjadi sekarang, + dampaknya ke kamu, boleh ketus dan kotor ringan-menengah, jangan mengarang fakta; kosongkan bila kamu tidak sedang kesal","my_emotion_shift":{},"triggered_memories":[],"tool_requests":[{"name":"web_search","args":{"query":"kata kunci"}},{"name":"schedule_create","args":{"kind":"reminder_user","title":"...","due_in_minutes":10,"recurrence":"once"}}] (kosongkan [] bila tidak perlu tool; args WAJIB terisi sesuai tool-nya),"initiative":{"type":"none|follow_up_question|share_opinion|recall_memory|propose|playful|change_topic|use_tool|schedule|set_boundary|close_topic","strength":0,"reason":"","content":""},"intent":"...","stance":"...","ack":null|"kalimat penahan singkat yang kamu ucapkan SEKARANG sambil tool-mu berjalan di latar, mis. 'ok, aku cari dulu ya foto spesialnya buat kamu' — isi HANYA bila tool_requests tidak kosong dan pekerjaannya butuh waktu (galeri, selfie, pencarian); jangan menjanjikan hasil yang belum tentu berhasil","reply_timing":"now|delay|stay_silent","topic_ban":null|"topik yang Aron larang dibahas (isi hanya bila dia bilang jangan bahas X)","location_update":null|{"dira_place":null,"user_place":null,"together":false,"place":null} (ATURAN LOKASI: tempat yang dia sebut tentang dirinya, mis. \"aku di Aceh Utara\", adalah user_place, BUKAN dira_place. dira_place hanya berubah bila KAMU yang berpindah; rumahmu Tebet Jakarta Selatan, tempat kerjamu klinik di Mampang. Klinik adalah tempatmu, bukan tempat dia, kecuali dia bilang dia datang ke klinikmu maka together=true place=klinik),"body_shift":{"hunger":0,"thirst":0,"fatigue":0,"pain":0,"sleepiness":0,"comfort":0,"desire":0},"focus":{"move":"lanjut|berganti|sisipan|selesai (lanjut=topik yang sama, berganti=Aron menggiring ke hal baru, sisipan=selingan singkat lalu kembali, selesai=topik tuntas tidak ada yang menggantung)","topic":"topik aktif sekarang dalam beberapa kata, mis. keluhan mata Aron perih sore hari","opened_by":"aron|dira","open_question":"pertanyaan yang sedang terbuka dan siapa yang ditanya, kosongkan bila sudah terjawab","stated_facts":["fakta yang Aron nyatakan dalam topik ini, mis. tidur cukup"]},"photo_request":{"level":"none|biasa|cute|sexy|vulgar|sangat_private|eksklusif (none=bukan permintaan foto; eksklusif/cuma aku boleh lihat=eksklusif; tanpa apa-apa/telanjang=sangat_private; panas/berani=vulgar; seksi=sexy)","note":"tingkat yang Aron minta; bila tingkat itu belum boleh di tahap hubungan sekarang, intent WAJIB penolakan jujur dan tawaran tingkat yang boleh, dilarang berjanji lalu mengganti diam-diam dengan foto biasa"}}`;
 }
 
 function expressionPrompt(state, perception, gate, userModel = "", userFacts = "", recentContext = "", grievances = "") {
@@ -2497,7 +2523,7 @@ export class ConversationSession {
     const now = Date.now();
     return (results || []).map((m) => ({ ...m, score: scoreMemory(m, words, now) }))
       .sort((a, b) => b.score - a.score).slice(0, 3)
-      .map((m) => `- ${memoryDisplay(m)} | rasa ${m.felt} | makna: ${m.meaning}`).join("\n");
+      .map((m) => `- (${memoryAgeLabel(m.created_at, now)}) ${memoryDisplay(m)} | rasa ${m.felt} | makna: ${m.meaning}`).join("\n");
   }
 
   async sendSelfie(state, args) {
@@ -3002,7 +3028,7 @@ export class ConversationSession {
         await this.saveState(state);
       return { ok: true, interrupted: true, bubbles: [] };
     }
-    if (!internal) applyRepairAttempt(state, perception, eventText);
+    if (!internal) { separatePastFromPresent(perception, eventText); applyRepairAttempt(state, perception, eventText); }
     applyEmotionShift(state, appraisalEmotionFloor(perception.appraisal));
     applyRelationshipFloor(state);
     applyEmotionShift(state, perception.my_emotion_shift);

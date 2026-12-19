@@ -942,3 +942,19 @@ test("maaf sungguhan melunakkan bertahap dan hubungan punya lantai sejarah", asy
   applyRelationshipFloor(s);
   assert.ok(s.relationship.affection_bond >= 0.24);
 });
+
+test("memori lama dipisah dari perbuatan baru", async () => {
+  const { memoryAgeLabel, separatePastFromPresent, appraisalEmotionFloor } = await import("../src/worker.js");
+  const now = Date.now();
+  assert.equal(memoryAgeLabel(now - 3600000, now), "beberapa jam lalu");
+  assert.equal(memoryAgeLabel(now - 3 * 86400000, now), "3 hari lalu");
+  const perception = { appraisal: { offense: 0.8, hurt: 0.7 } };
+  assert.equal(separatePastFromPresent(perception, "Aku tidak pernah ulangi lagi setelah kamu marah besar tadi malam. Itu hanya memori lama"), true);
+  assert.ok(perception.appraisal.offense <= 0.3);
+  assert.ok(perception.appraisal.remembered_hurt > 0.4);
+  const fresh = { appraisal: { offense: 0.8 } };
+  assert.equal(separatePastFromPresent(fresh, "kamu jelek, tadi malam juga jelek"), false);
+  assert.equal(fresh.appraisal.offense, 0.8);
+  const floor = appraisalEmotionFloor({ remembered_hurt: 1 });
+  assert.ok(floor.sadness > 0 && floor.anger === 0);
+});
