@@ -972,3 +972,14 @@ test("tugas proaktif direm saat marah dan klaim mengulang dijaga", async () => {
   const fresh = { keluhan_spesifik: "kamu masih mengulangi mengejekku" };
   assert.equal(guardRepeatClaim(fresh, "kamu jelek"), false);
 });
+
+test("pujian bukan hinaan, usaha baikan dan perilaku baik memulihkan", async () => {
+  const { guardRepeatClaim, detectRepair, applyGoodBehavior, defaultState } = await import("../src/worker.js");
+  const perception = { keluhan_spesifik: "kamu minta maaf lagi padahal perilaku kamu tetap sama, terus melanggar batasan aku" };
+  assert.equal(guardRepeatClaim(perception, "Dira manusia paling cantik di bumi, saya minta maaf krn masih sayang kamu"), true);
+  assert.ok(!/terus melanggar/.test(perception.keluhan_spesifik));
+  assert.ok(detectRepair("Kamu lihat gak usaha aku untuk baikan") >= 1);
+  const s = defaultState(0); s.relationship.unresolved_hurt = 0.5;
+  assert.equal(applyGoodBehavior(s, { appraisal: { pleasant: 0.6, offense: 0 } }), true);
+  assert.ok(s.relationship.unresolved_hurt < 0.5 && s.repair_progress > 0);
+});

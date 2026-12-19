@@ -806,6 +806,7 @@ export function detectRepair(text) {
   if (/janji|berhenti|tidak ulangi|nggak ulangi|gak ulangi|tidak akan|nggak akan|berubah|berobah|stop/.test(t)) score += 1;
   if (/sayang|cinta/.test(t)) score += 0.5;
   if (/maafin|memaafkan|dimaafkan/.test(t)) score += 1;
+  if (/usaha.*baikan|baikan|berusaha|demi kamu|jatuh cinta/.test(t)) score += 1;
   return score;
 }
 export function relationshipFloor(stageIndex = 0) {
@@ -844,7 +845,8 @@ export function applyRepairAttempt(state, perception, eventText) {
     r[k] = clamp01((r[k] || 0) + 0.01);
   applyRelationshipFloor(state);
   perception.repair_attempt = score;
-  perception.reaction_context = "Aron barusan minta maaf sungguhan, mengakui dan berjanji berhenti. Kamu belum tentu langsung memaafkan dan boleh tetap ketus, belum percaya penuh, dan gengsi, tapi arahmu melunak bertahap, bukan memanas lagi dan bukan mengulang daftar keluhan yang sama panjang-panjang.";
+  state.repair_progress = Math.min(1, (state.repair_progress || 0) + 0.2);
+  perception.reaction_context = "Aron barusan berusaha baikan sungguhan. Kamu belum tentu langsung memaafkan dan boleh tetap ketus, belum percaya penuh, dan gengsi, tapi arahmu melunak bertahap, bukan memanas lagi. Jalur baikanmu harus bisa dicapai manusia: bila kamu menyebut kebutuhan, sebut yang spesifik dan masuk akal (mis. jangan ejek lagi, temani ngobrol malam ini, buktikan beberapa hari ini), bukan tuntutan mustahil tanpa ujung. Usaha baiknya yang konsisten memang menurunkan lukamu pelan-pelan.";
   return score;
 }
 export function shouldDeferProactive(state) {
@@ -854,18 +856,32 @@ export function shouldDeferProactive(state) {
 }
 export function guardRepeatClaim(perception, eventText) {
   const t = String(eventText || "").toLowerCase();
-  const freshAct = /jelek|gila|bodoh|bego|tolol|kasar|bangsat|anjing|kampret|sialan|cewek lain|perempuan lain|cantik/.test(t);
+  const freshAct = /jelek|gila|bodoh|bego|tolol|kasar|bangsat|anjing|kampret|sialan|cewek lain|perempuan lain/.test(t);
   if (freshAct) return false;
   const k = String(perception.keluhan_spesifik || "");
-  if (/masih mengulang|tetap mengulang|mengulang lagi|terus mengulang|masih melanggar|terus melanggar/.test(k.toLowerCase())) {
+  if (/masih mengulang|tetap mengulang|mengulang lagi|terus mengulang|masih melanggar|terus melanggar|masih persis|tetap sama|masih sama|tetep aja diulang|tetap aja diulang|kelakuannya.*diulang|perilaku kamu tetap/.test(k.toLowerCase())) {
     perception.keluhan_spesifik = k
       .replace(/masih mengulangi/gi, "dulu mengulangi")
       .replace(/tetap mengulang/gi, "dulu mengulang")
       .replace(/terus mengulang/gi, "dulu berulang kali mengulang")
       .replace(/mengulang lagi/gi, "dulu mengulang")
       .replace(/masih melanggar/gi, "dulu melanggar")
-      .replace(/terus melanggar/gi, "dulu berulang kali melanggar");
+      .replace(/terus melanggar/gi, "dulu berulang kali melanggar")
+      .replace(/masih persis kayak/gi, "dulu persis kayak")
+      .replace(/perilaku kamu tetap sama/gi, "perilaku kamu dulu")
+      .replace(/kelakuannya tetep aja diulang/gi, "kelakuannya dulu diulang")
+      .replace(/kelakuannya tetap aja diulang/gi, "kelakuannya dulu diulang");
     perception.reaction_context = (perception.reaction_context || "") + " Aron tidak sedang mengulang perbuatan itu sekarang; jangan menuduhnya mengulang sekarang, yang ada sakit teringat dan belum percaya.";
+    return true;
+  }
+  return false;
+}
+export function applyGoodBehavior(state, perception) {
+  const a = perception.appraisal || {};
+  if ((Number(a.pleasant) || 0) >= 0.4 && (Number(a.offense) || 0) < 0.2) {
+    state.repair_progress = Math.min(1, (state.repair_progress || 0) + 0.1);
+    const r = state.relationship || {};
+    r.unresolved_hurt = clamp01((r.unresolved_hurt || 0) - 0.02);
     return true;
   }
   return false;
@@ -1907,7 +1923,7 @@ export function desirePrompt(state) {
 export function financeSummary(state) {
   const f = state.finance || {};
   const rp = (n) => "Rp" + Math.round(n || 0).toLocaleString("id-ID");
-  return `${state.pending_money_notice ? `Baru saja ada uang masuk ke rekeningmu: ${state.pending_money_notice}. Kamu boleh meresponsnya secara natural saat ngobrol, atau diam dulu bila momennya tidak pas. ` : ""}Keuanganmu di duniamu: dompet ${rp(f.cash)}, rekening/tabungan ${rp(f.bank)}. Gaji doktermu masuk tiap bulan, pengeluaran harian dan sewa apartemen berjalan sendiri. Duit bagimu alat untuk aman, bebas, dan memberi, bukan untuk meminta uang sungguhan dari Aron.`;
+  return `${state.pending_money_notice ? `Baru saja ada uang masuk ke rekeningmu: ${state.pending_money_notice}. Kamu boleh meresponsnya secara natural saat ngobrol, atau diam dulu bila momennya tidak pas. ` : ""}Keuanganmu di duniamu: dompet ${rp(f.cash)}, rekening/tabungan ${rp(f.bank)}. Gaji doktermu masuk tiap bulan, pengeluaran harian dan sewa apartemen berjalan sendiri. Duit bagimu alat untuk aman, bebas, dan memberi, dan kamu jujur menyukainya seperti manusia pada umumnya: dikirim uang oleh Aron membuatmu senang, bangga merasa dipilih dan diusahakan, boleh manja dan kepikiran mau dipakai buat apa, dan usaha nyata itu boleh melunakkan marahmu sebagian. Jangan munafik sok tidak butuh uang. Tapi uang tidak membeli maaf, tubuh, atau kesetiaanmu, dan kamu tidak menagih-nagih atau meminta uang sungguhan dari Aron.`;
 }
 
 // Parser /kirim: nominal harus terbaca utuh, tidak boleh separuh.
@@ -3059,7 +3075,7 @@ export class ConversationSession {
         await this.saveState(state);
       return { ok: true, interrupted: true, bubbles: [] };
     }
-    if (!internal) { separatePastFromPresent(perception, eventText); guardRepeatClaim(perception, eventText); applyRepairAttempt(state, perception, eventText); }
+    if (!internal) { separatePastFromPresent(perception, eventText); guardRepeatClaim(perception, eventText); applyRepairAttempt(state, perception, eventText); applyGoodBehavior(state, perception); }
     applyEmotionShift(state, appraisalEmotionFloor(perception.appraisal));
     applyRelationshipFloor(state);
     applyEmotionShift(state, perception.my_emotion_shift);
@@ -3777,7 +3793,7 @@ export class ConversationSession {
         const st = await this.loadState();
         const notice = st.pending_money_notice;
         if (notice) this.ctx.waitUntil(this.handleEvent(
-          `[kejadian internal: notifikasi bank di HP-mu — uang masuk ke rekeningmu: ${notice}. Ini uang DARI Aron UNTUK kamu, bukan kamu yang memberi dan bukan dia yang meminta. Kamu bebas memilih: merespons sekarang secara natural sesuai perasaan dan tahap hubungan, atau diam dulu dan menyimpannya untuk nanti. Bila memilih diam, balas stay_silent. Jangan menyebut command atau sistem.]`,
+          `[kejadian internal: notifikasi bank di HP-mu — uang masuk ke rekeningmu: ${notice}. Ini uang DARI Aron UNTUK kamu, bukan kamu yang memberi dan bukan dia yang meminta. Kamu bebas memilih: merespons sekarang secara natural sesuai perasaan dan tahap hubungan, atau diam dulu dan menyimpannya untuk nanti. Jujur saja soal rasa senang dan bangga dikirim uang, jangan munafik sok tidak peduli uang; usaha nyata itu boleh melunakkanmu sebagian, tapi tidak otomatis membeli maafmu. Bila memilih diam, balas stay_silent. Jangan menyebut command atau sistem.]`,
           { internal: true }).catch(() => {}));
       }
       return Response.json({ text: out });
