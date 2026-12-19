@@ -921,3 +921,24 @@ test("ego naik saat tersinggung lelah, turun saat sayang hasrat dan dibujuk", as
   assert.match(egoGuide(low), /rendah/);
   assert.equal(angelToneViolation(["tubuh sama kesetiaan aku nggak dijual"], "marah"), true);
 });
+
+test("maaf sungguhan melunakkan bertahap dan hubungan punya lantai sejarah", async () => {
+  const { detectRepair, applyRepairAttempt, applyRelationshipFloor, defaultState } = await import("../src/worker.js");
+  assert.ok(detectRepair("maaf sayang, aku sudah sadar dan menyesal, janji berhenti") >= 2);
+  const s = defaultState(0);
+  s.relationship.stage_index = 6;
+  s.relationship.trust = 0; s.relationship.affection_bond = 0; s.relationship.unresolved_hurt = 0.72;
+  s.emotions.anger = 0.56; s.emotions.affection = 0.01; s.ego = 0.8;
+  s.sisa_rasa = { kind: "marah", strength: 0.7, left: 4 };
+  const perception = { appraisal: { offense: 0.9, hurt: 0.8, pleasant: 0 } };
+  const score = applyRepairAttempt(s, perception, "Aku sudah sadar dan menyesal. Aku akan berubah. Maaf ya sayang, janji berhenti");
+  assert.ok(score >= 2);
+  assert.ok(perception.appraisal.offense <= 0.25);
+  assert.ok(perception.appraisal.pleasant >= 0.45);
+  assert.ok(s.emotions.anger < 0.56);
+  assert.ok(s.relationship.trust >= 0.24);
+  assert.ok(s.emotions.affection >= 0.3);
+  assert.ok(s.relationship.unresolved_hurt < 0.72);
+  applyRelationshipFloor(s);
+  assert.ok(s.relationship.affection_bond >= 0.24);
+});

@@ -794,6 +794,57 @@ export function updateEgo(state, appraisal = {}) {
   state.ego = egoLevel(state, appraisal);
   return state.ego;
 }
+// Jalur baikan: maaf sungguhan dikenali kode. Pelajaran 2026-12-19:
+// maaf+mengakui+janji berhenti dibaca layer 1 sebagai menyinggung lagi,
+// perbaikan tidak pernah terpicu, hubungan runtuh ke nol semua.
+export function detectRepair(text) {
+  const t = String(text || "").toLowerCase();
+  let score = 0;
+  if (/\bmaaf\b|minta maaf|please/.test(t)) score += 1;
+  if (/menyesal|sadar|mengakui|aku salah|kesalahanku|salahku/.test(t)) score += 1;
+  if (/janji|berhenti|tidak ulangi|nggak ulangi|gak ulangi|tidak akan|nggak akan|berubah|berobah|stop/.test(t)) score += 1;
+  if (/sayang|cinta/.test(t)) score += 0.5;
+  return score;
+}
+export function relationshipFloor(stageIndex = 0) {
+  return Math.min(0.28, Math.max(0, stageIndex) * 0.04);
+}
+export function applyRelationshipFloor(state) {
+  const r = state.relationship || {};
+  const floor = relationshipFloor(r.stage_index || 0);
+  for (const k of ["trust","closeness","safety","affection_bond","respect"])
+    r[k] = clamp01(Math.max(r[k] || 0, floor));
+  // Sayang tidak terhapus emosi negatif sesaat: marah karena sayang.
+  const affFloor = Math.min(0.3, (r.stage_index || 0) * 0.05);
+  if (state.emotions) state.emotions.affection = clamp01(Math.max(state.emotions.affection || 0, affFloor));
+  return state;
+}
+export function applyRepairAttempt(state, perception, eventText) {
+  const score = detectRepair(eventText);
+  if (score < 2) return 0;
+  const a = perception.appraisal = perception.appraisal || {};
+  a.offense = Math.min(clamp01(Number(a.offense) || 0), 0.25);
+  a.hurt = clamp01((Number(a.hurt) || 0) * 0.7);
+  a.pleasant = Math.max(clamp01(Number(a.pleasant) || 0), 0.45);
+  a.relief = Math.max(clamp01(Number(a.relief) || 0), 0.4);
+  const e = state.emotions || {};
+  for (const k of ["anger","disappointment","sadness","jealousy"])
+    e[k] = clamp01((e[k] || 0) * 0.85);
+  if (state.sisa_rasa) {
+    state.sisa_rasa.strength = clamp01(state.sisa_rasa.strength - 0.2);
+    state.sisa_rasa.left -= 2;
+    if (state.sisa_rasa.left <= 0 || state.sisa_rasa.strength <= 0.05) state.sisa_rasa = null;
+  }
+  if (typeof state.ego === "number") state.ego = Math.max(0.05, state.ego - 0.15);
+  const r = state.relationship || {};
+  r.unresolved_hurt = clamp01((r.unresolved_hurt || 0) - 0.04);
+  for (const k of ["trust","closeness","affection_bond","respect"])
+    r[k] = clamp01((r[k] || 0) + 0.01);
+  applyRelationshipFloor(state);
+  perception.repair_attempt = score;
+  perception.reaction_context = "Aron barusan minta maaf sungguhan, mengakui dan berjanji berhenti. Kamu belum tentu langsung memaafkan dan boleh tetap ketus, belum percaya penuh, dan gengsi, tapi arahmu melunak bertahap, bukan memanas lagi dan bukan mengulang daftar keluhan yang sama panjang-panjang.";
+  return score;
+}
 export function updateSisaRasa(state, appraisal = {}) {
   const e = state.emotions || {};
   const offense = clamp01(Number(appraisal.offense) || 0);
@@ -2951,10 +3002,19 @@ export class ConversationSession {
         await this.saveState(state);
       return { ok: true, interrupted: true, bubbles: [] };
     }
+    if (!internal) applyRepairAttempt(state, perception, eventText);
     applyEmotionShift(state, appraisalEmotionFloor(perception.appraisal));
+    applyRelationshipFloor(state);
     applyEmotionShift(state, perception.my_emotion_shift);
     emotionBodyCoupling(state);
     if (!internal) { updateSisaRasa(state, perception.appraisal); updateEgo(state, perception.appraisal); }
+    if (!internal && perception.keluhan_spesifik) {
+      const key = String(perception.keluhan_spesifik).toLowerCase().replace(/[^a-z ]/g, "").split(/\s+/).filter((w) => w.length > 4).slice(0, 6).join(" ");
+      state.complaint_repeat = state.last_complaint_key === key ? (state.complaint_repeat || 0) + 1 : 0;
+      state.last_complaint_key = key;
+      if (state.complaint_repeat >= 2)
+        perception.reaction_context = (perception.reaction_context || "") + " Keluhan yang sama sudah kamu sampaikan berkali-kali: balas pendek seperti orang capek bertengkar, jangan mengulang daftar yang sama panjang-panjang.";
+    }
     const exprMode = alignIntentToMode(state, perception, eventText);
     // Hasrat seksual: sensor rangsangan menggerakkan dorongan tubuh,
     // direm luka yang belum selesai dan kelelahan, kenaikan mengecil
@@ -2976,7 +3036,7 @@ export class ConversationSession {
     applyLocationUpdate(state, perception.location_update);
     if (!internal) applyFocusMark(state, perception.focus, Date.now());
     for (const k of ["hunger","thirst","fatigue","pain","sleepiness","comfort"]) {
-      const delta = Math.max(-0.35, Math.min(0.35, Number(perception.body_shift?.[k]) || 0));
+      const delta = Math.max(-0.12, Math.min(0.12, Number(perception.body_shift?.[k]) || 0));
       if (delta) state.body[k] = clamp01((state.body[k] ?? 0) + delta);
     }
     // Larangan topik dari ucapan Aron sendiri (deterministik + persepsi).
@@ -2989,6 +3049,18 @@ export class ConversationSession {
     state.social_need = clamp01(state.social_need - 0.06);
     state.last_interaction_at = Date.now();
     let delayed = false;
+    if (perception.reply_timing === "stay_silent" && !internal) {
+      state.silent_count = (state.silent_count || 0) + 1;
+      if (state.silent_count > 1 || perception.repair_attempt) {
+        perception.reply_timing = "now";
+        state.silent_count = 0;
+      } else if (state.chat_id) {
+        await this.runTool(state, { name: "schedule_create", args: {
+          kind: "delayed_reply", title: "Membuka lagi obrolan setelah diam pundung",
+          payload: JSON.stringify({ eventText: String(eventText).slice(0, 3000) }),
+          due_in_minutes: 30, recurrence: "once", created_by: "self" } }).catch(() => {});
+      }
+    } else if (!internal && perception.reply_timing !== "stay_silent") state.silent_count = 0;
     if (perception.reply_timing === "delay" && !internal && !delayedReply && state.chat_id && !batchRef?.interrupted) {
       // Tunda sungguhan: jadwal diri internal yang saat jatuh tempo
       // menghasilkan balasan atas pesan ini, bukan diam selamanya.
@@ -3111,10 +3183,11 @@ export class ConversationSession {
       for (const k of ["trust","closeness","safety","affection_bond","commitment","respect","unresolved_hurt"]) {
         // Naik pelan (maks +0.015/episode, makin lambat mendekati 1),
         // turun bisa lebih cepat: kepercayaan dibangun lama, rusak cepat.
-        let d = Math.max(-0.05, Math.min(0.015, Number(out.relationship_shift?.[k]) || 0));
+        let d = Math.max(k === "unresolved_hurt" ? -0.04 : -0.02, Math.min(k === "unresolved_hurt" ? 0.03 : 0.015, Number(out.relationship_shift?.[k]) || 0));
         if (d > 0 && k !== "unresolved_hurt") d *= (1 - r[k]);
         r[k] = clamp01(r[k] + d);
       }
+      applyRelationshipFloor(state);
       if (out.consent?.user) r.consent_user = true;
       if (out.consent?.self) r.consent_self = true;
       if (out.initiative_feedback?.type) {
