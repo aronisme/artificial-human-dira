@@ -504,6 +504,40 @@ export function wakeUp(state, now = Date.now(), { important = false } = {}) {
   return { woken: true, annoyed, disturbances: state.wake_disturbances.length };
 }
 
+function updateHungerAndThirst(state, body, from, now) {
+  let date = jakartaParts(from).date;
+  let previousPlan = [state.day_plan, state.prev_day_plan]
+    .find((plan) => plan?.date === jakartaDateAdd(date, -1))
+    || buildDayPlan(jakartaDateAdd(date, -1));
+  while (from < now) {
+    const dayEnd = Math.min(now, jakartaTs(date, 1440));
+    const plan = [state.day_plan, state.prev_day_plan].find((saved) => saved?.date === date)
+      || buildDayPlan(date, { prevSpecial: previousPlan.special?.id });
+    const activityState = { ...state, day_plan: { ...plan, applied: true }, prev_day_plan: previousPlan };
+    const boundaries = new Set([dayEnd]);
+    for (const schedule of [previousPlan, plan]) {
+      for (const segment of schedule.segments) {
+        for (const minute of [segment.start, segment.end]) {
+          const time = jakartaTs(schedule.date, minute);
+          if (time > from && time < dayEnd) boundaries.add(time);
+        }
+      }
+    }
+    const awakeUntil = state.awake_override_until;
+    if (awakeUntil > from && awakeUntil < dayEnd) boundaries.add(awakeUntil);
+    for (const end of [...boundaries].sort((a, b) => a - b)) {
+      const activity = currentActivity(activityState, from);
+      const eating = activity.kind === "makan" || /\bsarapan\b/.test(activity.activity);
+      const hours = (end - from) / 3600000;
+      body.hunger = clamp01((body.hunger ?? 0.3) + hours * (0.06 + (activity.working ? 0.05 : 0) - (eating ? 0.5 : 0)));
+      body.thirst = clamp01((body.thirst ?? 0.3) + hours * (0.08 - (eating ? 0.4 : 0)));
+      from = end;
+    }
+    previousPlan = plan;
+    date = jakartaDateAdd(date, 1);
+  }
+}
+
 export function decayEmotions(state, now = Date.now()) {
   const hours = Math.max(0, (now - (state.updated_at ?? now)) / 3600000);
   if (hours > 0) {
@@ -514,15 +548,14 @@ export function decayEmotions(state, now = Date.now()) {
     state.social_need = clamp01((state.social_need || 0) + hours * 0.02);
     state.energy = clamp01((state.energy ?? 0.7) + hours * 0.01);
     const b = state.body || (state.body = defaultState(now).body);
-    b.hunger = clamp01((b.hunger ?? 0.3) + hours * 0.06);
-    b.thirst = clamp01((b.thirst ?? 0.3) + hours * 0.08);
+    updateHungerAndThirst(state, b, state.updated_at, now);
     b.fatigue = clamp01((b.fatigue ?? 0.3) + hours * 0.03);
     b.sleepiness = clamp01((b.sleepiness ?? 0.3) + hours * 0.04);
     b.pain = clamp01((b.pain ?? 0.1) * Math.pow(0.5, hours / 12));
     b.comfort = clamp01((b.comfort ?? 0.7) - hours * 0.02);
     b.desire = clamp01(0.2 + ((b.desire ?? 0.2) - 0.2) * Math.pow(0.5, hours / 6));
     // Tubuh terikat jadwal hidup: tidur memulihkan, praktik melelahkan,
-    // jam makan mengenyangkan, santai menenangkan.
+    // santai menenangkan.
     const act = currentActivity(state, now);
     if (act.sleeping) {
       b.sleepiness = clamp01(b.sleepiness - hours * 0.18);
@@ -532,11 +565,9 @@ export function decayEmotions(state, now = Date.now()) {
     } else if (act.working) {
       b.fatigue = clamp01(b.fatigue + hours * 0.07);
       b.sleepiness = clamp01(b.sleepiness + hours * 0.03);
-      b.hunger = clamp01(b.hunger + hours * 0.05);
       state.energy = clamp01(state.energy - hours * 0.05);
     } else if (act.kind === "makan") {
-      b.hunger = clamp01(b.hunger - hours * 0.5);
-      b.thirst = clamp01(b.thirst - hours * 0.4);
+      // Efek makan dihitung sesuai durasinya di updateHungerAndThirst.
     } else if (act.kind === "sakit") {
       b.fatigue = clamp01(b.fatigue + hours * 0.02);
       b.comfort = clamp01(b.comfort - hours * 0.02);

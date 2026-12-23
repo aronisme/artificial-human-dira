@@ -25,6 +25,35 @@ test("parseKeys: JSON array, koma, newline", () => {
   assert.deepEqual(parseIdList("123, 456"), [123, 456]);
 });
 
+test("rasa lapar dan haus turun meski pembaruan melewati jam makan", () => {
+  const from = Date.parse("2026-12-21T11:30:00+07:00");
+  const now = Date.parse("2026-12-21T13:30:00+07:00");
+  const state = defaultState(from);
+  state.body.hunger = 0.8;
+  state.body.thirst = 0.8;
+  state.day_plan = {
+    date: "2026-12-21", applied: true,
+    segments: [{ start: 720, end: 780, kind: "makan", activity: "makan siang" }],
+  };
+  decayEmotions(state, now);
+  assert.ok(Math.abs(state.body.hunger - 0.42) < 1e-9);
+  assert.ok(Math.abs(state.body.thirst - 0.56) < 1e-9);
+});
+
+test("sarapan pada hari berikutnya dihitung setelah melewati tengah malam", () => {
+  const from = Date.parse("2026-12-20T23:00:00+07:00");
+  const now = Date.parse("2026-12-21T08:15:00+07:00");
+  const state = defaultState(from);
+  state.body.hunger = 0.8;
+  state.prev_day_plan = { date: "2026-12-20", applied: true, segments: [] };
+  state.day_plan = {
+    date: "2026-12-21", applied: true,
+    segments: [{ start: 420, end: 480, kind: "pagi", activity: "sarapan dan teh" }],
+  };
+  decayEmotions(state, now);
+  assert.ok(Math.abs(state.body.hunger - 0.575) < 1e-9);
+});
+
 test("parseJsonLoose dan sanitasi query", () => {
   assert.deepEqual(parseJsonLoose('```json\n{"a":1}\n```'), { a: 1 });
   assert.equal(parseJsonLoose("bukan json"), null);
